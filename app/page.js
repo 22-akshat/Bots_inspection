@@ -6,7 +6,7 @@ import { EmptyState, Msg } from '@/components/ui';
 import { analyze } from '@/lib/analysis';
 import { buildXlsx } from '@/lib/xlsx-export';
 import { downloadBlob } from '@/lib/download';
-import { useApi, fmtDate } from '@/lib/useApi';
+import { useApi } from '@/lib/useApi';
 
 export default function Dashboard() {
   const imports = useApi('/api/imports');
@@ -57,19 +57,15 @@ export default function Dashboard() {
   }
   return (
     <>
-      <div className="tools">
-        <label className="muted">Viewing import{' '}
-          <select value={cur || ''} onChange={(e) => setSel(e.target.value)} aria-label="Choose import">
-            {list.map((i) => <option key={i.id} value={i.id}>#{i.id} · {i.fileName} · {fmtDate(i.createdAt)}</option>)}
-          </select>
-        </label>
-      </div>
       <Msg kind="err">{err}</Msg>
       {snap.loading || !model ? <p className="muted">Loading…</p> : (
         <DashboardView
           model={model}
           baselines={settings.data.baselines}
           importInfo={snap.data.import}
+          imports={list}
+          selectedImportId={cur}
+          onSelectImport={setSel}
           previousId={previous ? previous.id : null}
           onExport={onExport}
         />
