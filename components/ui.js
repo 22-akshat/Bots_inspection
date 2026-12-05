@@ -1,5 +1,29 @@
 import Link from 'next/link';
 
+export function FleetTabs({ value, onChange, counts }) {
+  const opts = [
+    ['ALL', counts ? `All (${counts.all})` : 'All'],
+    ['HTM', counts ? `HTM (${counts.htm})` : 'HTM'],
+    ['VTM', counts ? `VTM (${counts.vtm})` : 'VTM'],
+  ];
+  return (
+    <div className="tabs" role="tablist" aria-label="Bot type">
+      {opts.map(([key, label]) => (
+        <button
+          key={key}
+          type="button"
+          role="tab"
+          aria-selected={value === key}
+          className={value === key ? 'on' : ''}
+          onClick={() => onChange(key)}
+        >
+          {label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
 export function Tiles({ items }) {
   return (
     <div className="tiles">
