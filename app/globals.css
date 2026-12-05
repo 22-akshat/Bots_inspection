@@ -75,7 +75,9 @@ textarea{font:12px/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;min-
 
 /* app shell */
 .nav{display:flex;flex-wrap:wrap;gap:4px;align-items:center;margin:-8px 0 4px;padding-bottom:10px;border-bottom:1px solid var(--line)}
-.nav .brand{font-weight:700;margin-right:14px;font-size:15px}
+.nav a.brand{display:inline-flex;align-items:center;gap:9px;padding:4px 8px 4px 0;margin-right:10px;color:var(--fg);font-weight:700;font-size:15px;letter-spacing:-.01em}
+.nav a.brand:hover{background:transparent;color:var(--fg)}
+.nav a.brand svg{flex-shrink:0;display:block}
 .nav a{padding:7px 12px;border-radius:8px;color:var(--muted);text-decoration:none;font-weight:600;font-size:13.5px}
 .nav a:hover{background:var(--panel);color:var(--fg)}
 .nav a.on{background:var(--panel);color:var(--fg);box-shadow:0 0 0 1px var(--line)}

@@ -1,6 +1,7 @@
 'use client';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
+import BrandLogo from './BrandLogo';
 
 const LINKS = [
   ['/', 'Dashboard'],
@@ -14,7 +15,10 @@ export default function Nav() {
   const path = usePathname() || '/';
   return (
     <nav className="nav" aria-label="Main">
-      <span className="brand">Bot Fleet Check</span>
+      <Link href="/" className="brand">
+        <BrandLogo />
+        <span>Bot Fleet Check</span>
+      </Link>
       {LINKS.map(([href, label]) => (
         <Link key={href} href={href} className={path === href || (href !== '/' && path.startsWith(href)) ? 'on' : ''}>
           {label}
