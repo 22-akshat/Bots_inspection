@@ -1,0 +1,40 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// One row per imported bot_details sheet.
+model Import {
+  id        Int           @id @default(autoincrement())
+  fileName  String
+  note      String?
+  createdAt DateTime      @default(now())
+  botCount  Int
+  // counts at the time of import (total, dead, off baseline ...), used for the trend chart
+  stats     Json
+  bots      BotSnapshot[]
+}
+
+// One row per bot per import. `data` holds the columns the app reads (status, ip, vda, app versions, config values).
+model BotSnapshot {
+  id       Int    @id @default(autoincrement())
+  importId Int
+  import   Import @relation(fields: [importId], references: [id], onDelete: Cascade)
+  botId    String
+  type     String
+  status   String
+  data     Json
+
+  @@unique([importId, botId])
+  @@index([botId])
+}
+
+// Baselines and extra tracked columns.
+model Setting {
+  key   String @id
+  value Json
+}

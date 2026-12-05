@@ -1,0 +1,79 @@
+'use client';
+import { useMemo, useState, useEffect } from 'react';
+import Link from 'next/link';
+import DashboardView from '@/components/DashboardView';
+import { EmptyState, Msg } from '@/components/ui';
+import { analyze } from '@/lib/analysis';
+import { buildXlsx } from '@/lib/xlsx-export';
+import { downloadBlob } from '@/lib/download';
+import { useApi, fmtDate } from '@/lib/useApi';
+
+export default function Dashboard() {
+  const imports = useApi('/api/imports');
+  const settings = useApi('/api/settings');
+  const [sel, setSel] = useState('');
+  const [err, setErr] = useState('');
+  const list = imports.data || [];
+
+  useEffect(() => {
+    const id = new URLSearchParams(window.location.search).get('import');
+    if (id) setSel(id);
+  }, []);
+
+  const cur = sel || (list[0] ? String(list[0].id) : null);
+  const snap = useApi(cur ? '/api/imports/' + cur : null);
+  const model = useMemo(
+    () => (snap.data && settings.data ? analyze(snap.data.records, settings.data.baselines, settings.data.extraColumns) : null),
+    [snap.data, settings.data]
+  );
+  const idx = list.findIndex((i) => String(i.id) === cur);
+  const previous = idx >= 0 ? list[idx + 1] : null;
+
+  async function onExport() {
+    setErr('');
+    try {
+      let diff = null;
+      if (previous) {
+        const r = await fetch('/api/diff?from=' + previous.id + '&to=' + cur);
+        const j = await r.json();
+        if (r.ok) diff = j.diff;
+      }
+      const blob = buildXlsx(model, settings.data.baselines, settings.data.extraColumns, diff);
+      downloadBlob(blob, 'Bot_Fleet_Check_' + new Date().toISOString().slice(0, 10) + '.xlsx');
+    } catch (e) {
+      setErr(e.message);
+    }
+  }
+
+  const error = imports.error || settings.error || snap.error;
+  if (error) return <Msg kind="err">{error} (Is DATABASE_URL set and the schema pushed? See README.)</Msg>;
+  if (imports.loading || settings.loading) return <p className="muted">Loading…</p>;
+  if (!list.length) {
+    return (
+      <EmptyState title="No data yet">
+        Import your first bot_details file to see the dashboard. <Link href="/import">Go to Import</Link>
+      </EmptyState>
+    );
+  }
+  return (
+    <>
+      <div className="tools">
+        <label className="muted">Viewing import{' '}
+          <select value={cur || ''} onChange={(e) => setSel(e.target.value)} aria-label="Choose import">
+            {list.map((i) => <option key={i.id} value={i.id}>#{i.id} · {i.fileName} · {fmtDate(i.createdAt)}</option>)}
+          </select>
+        </label>
+      </div>
+      <Msg kind="err">{err}</Msg>
+      {snap.loading || !model ? <p className="muted">Loading…</p> : (
+        <DashboardView
+          model={model}
+          baselines={settings.data.baselines}
+          importInfo={snap.data.import}
+          previousId={previous ? previous.id : null}
+          onExport={onExport}
+        />
+      )}
+    </>
+  );
+}
