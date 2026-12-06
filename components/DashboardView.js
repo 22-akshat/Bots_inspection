@@ -7,7 +7,6 @@ import { fmtDate } from '@/lib/useApi';
 
 const EMPTY_FILTERS = {
   vda: null,
-  status: null,
   model: null,
   mapGroup: null,
   onlyOffBaseline: false,
@@ -15,7 +14,6 @@ const EMPTY_FILTERS = {
 
 const FACETS = [
   { key: 'vda', title: 'VDA version', get: (b) => b.vdaKey },
-  { key: 'status', title: 'Bot status', get: (b) => b.statusKey },
   { key: 'model', title: 'Model', get: (b) => b.model },
   { key: 'mapGroup', title: 'Map group', get: (b) => b.mapGroupKey },
 ];
@@ -25,13 +23,6 @@ function toneFor(facetKey, val, vdaMode) {
     if (val === 'No response') return 'warn';
     if (vdaMode && val !== vdaMode && val !== '(blank)') return 'info';
     return 'accent';
-  }
-  if (facetKey === 'status') {
-    if (val === 'ready') return 'accent';
-    if (val === 'processing') return 'info';
-    if (val === 'dead_bot') return 'warn';
-    if (val === 'error' || val === 'dead') return 'bad';
-    return 'muted';
   }
   if (facetKey === 'model') {
     if (val.toUpperCase().startsWith('HTM')) return 'accent';
@@ -55,7 +46,7 @@ function badgeFor(facetKey, val, vdaMode) {
 function matchesSearch(b, query) {
   const q = query.trim().toLowerCase();
   if (!q) return true;
-  return [b.id, b.ip, b.model, b.vdaKey, b.statusKey, b.mapGroupKey, b.rec.map_status]
+  return [b.id, b.ip, b.model, b.vdaKey, b.mapGroupKey, b.rec.map_status]
     .some((v) => v && String(v).toLowerCase().includes(q));
 }
 
@@ -189,9 +180,9 @@ export default function DashboardView({
           <div className="kpi ok"><b>{c.withData}</b><span>Live</span></div>
           <button
             type="button"
-            className={'kpi warn' + (filters.status === 'dead_bot' ? ' active' : '')}
-            onClick={() => toggleFacet('status', 'dead_bot')}
-            title="Click to filter dead_bot"
+            className={'kpi warn' + (filters.vda === 'No response' ? ' active' : '')}
+            onClick={() => toggleFacet('vda', 'No response')}
+            title="Click to filter bots with no response"
           >
             <b>{c.dead}</b><span>No response</span>
           </button>
@@ -274,12 +265,12 @@ export default function DashboardView({
               </div>
               <div className="tablewrap mismatch-wrap">
                 <table>
-                  <thead><tr>{['Bot', 'Type', 'IP', 'Status', 'App', 'Baseline', 'Running'].map((l) => <th key={l}>{l}</th>)}</tr></thead>
+                  <thead><tr>{['Bot', 'Type', 'IP', 'App', 'Baseline', 'Running'].map((l) => <th key={l}>{l}</th>)}</tr></thead>
                   <tbody>
                     {model.mismatches.map((m) => (
                       <tr key={m.type + m.id + m.app}>
                         <td className="bold"><Link href={'/bots/' + encodeURIComponent(m.id)}>{m.id}</Link></td>
-                        <td>{m.type}</td><td>{m.ip}</td><td>{m.status}</td><td>{m.app}</td>
+                        <td>{m.type}</td><td>{m.ip}</td><td>{m.app}</td>
                         <td className="mono">{m.expected}</td><td className="bad mono">{m.found}</td>
                       </tr>
                     ))}

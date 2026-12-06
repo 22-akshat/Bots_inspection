@@ -32,20 +32,11 @@ function fmtUptime(v) {
   return `${s}s`;
 }
 
-function statusClass(status, dead) {
-  if (dead || status === 'dead_bot') return 'status-pill warn';
-  if (status === 'ready') return 'status-pill ok';
-  if (status === 'processing') return 'status-pill info';
-  if (status === 'error' || status === 'dead') return 'status-pill bad';
-  return 'status-pill';
-}
-
 const COLUMNS = [
   { key: 'id', label: 'ID', type: 'natural', val: (b) => b.id },
   { key: 'ip', label: 'IP', type: 'natural', val: (b) => (hasVal(b.ip) ? b.ip : null) },
   { key: 'model', label: 'Model', type: 'natural', val: (b) => (b.model === '(blank)' ? null : b.model) },
   { key: 'vda', label: 'VDA', type: 'natural', val: (b) => (b.dead || b.vdaKey === 'No response' ? null : (hasVal(b.vda) ? b.vda : null)) },
-  { key: 'status', label: 'Status', type: 'text', val: (b) => (hasVal(b.status) ? b.status : null) },
   { key: 'mapStatus', label: 'Map status', type: 'text', val: (b) => (b.dead || !hasVal(b.rec.map_status) ? null : String(b.rec.map_status)) },
   { key: 'mapGroup', label: 'Map group', type: 'natural', val: (b) => (b.dead || !hasVal(b.rec.map_group) ? null : String(b.rec.map_group)) },
   { key: 'drift', label: 'Drift (s)', type: 'number', val: (b) => (b.dead ? null : numOrNull(b.rec.time_drift_sec)) },
@@ -123,7 +114,6 @@ export default function BotTable({ bots, vdaMode }) {
                 <td className={'mono' + (vdaOutlier ? ' vda-outlier' : '')}>
                   {b.dead || b.vdaKey === 'No response' ? '—' : (hasVal(b.vda) ? b.vda : '—')}
                 </td>
-                <td><span className={statusClass(b.status, b.dead)}>{b.status || '—'}</span></td>
                 <td>{b.dead || !hasVal(b.rec.map_status) ? '—' : b.rec.map_status}</td>
                 <td className="mono">{b.dead || !hasVal(b.rec.map_group) ? '—' : b.rec.map_group}</td>
                 <td className="mono">{b.dead ? '—' : fmtNum(b.rec.time_drift_sec)}</td>
