@@ -1,0 +1,1232 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Bot Fleet Health Dashboard</title>
+  <style>
+    :root {
+      --bg: #f4f6f8;
+      --surface: #ffffff;
+      --surface-alt: #f8fafc;
+      --border: #dfe4ea;
+      --border-strong: #cbd5e1;
+      --text: #0f172a;
+      --text-muted: #475569;
+      --text-soft: #64748b;
+      --shadow: 0 1px 2px rgba(15, 23, 42, 0.06);
+      --row-hover: #f1f5f9;
+      --btn-bg: #ffffff;
+      --btn-hover: #f1f5f9;
+
+      /* Status colors ONLY */
+      --crit: #b91c1c;
+      --crit-bg: #fef2f2;
+      --crit-border: #fecaca;
+      --warn: #b45309;
+      --warn-bg: #fffbeb;
+      --warn-border: #fde68a;
+      --ok: #15803d;
+      --ok-bg: #f0fdf4;
+      --ok-border: #bbf7d0;
+      --unk: #475569;
+      --unk-bg: #f1f5f9;
+      --unk-border: #cbd5e1;
+    }
+
+    html[data-theme="dark"] {
+      --bg: #0b0f14;
+      --surface: #131920;
+      --surface-alt: #18202a;
+      --border: #25303d;
+      --border-strong: #334155;
+      --text: #e2e8f0;
+      --text-muted: #94a3b8;
+      --text-soft: #64748b;
+      --shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
+      --row-hover: #1b2430;
+      --btn-bg: #18202a;
+      --btn-hover: #222d3a;
+
+      --crit: #f87171;
+      --crit-bg: rgba(239, 68, 68, 0.14);
+      --crit-border: rgba(239, 68, 68, 0.35);
+      --warn: #fbbf24;
+      --warn-bg: rgba(245, 158, 11, 0.14);
+      --warn-border: rgba(245, 158, 11, 0.35);
+      --ok: #4ade80;
+      --ok-bg: rgba(34, 197, 94, 0.13);
+      --ok-border: rgba(34, 197, 94, 0.35);
+      --unk: #94a3b8;
+      --unk-bg: rgba(148, 163, 184, 0.12);
+      --unk-border: rgba(148, 163, 184, 0.28);
+    }
+
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+      font-size: 13px;
+      line-height: 1.4;
+      background: var(--bg);
+      color: var(--text);
+    }
+    .mono {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 12px;
+    }
+
+    .container {
+      max-width: 1480px;
+      margin: 0 auto;
+      padding: 14px 18px 36px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    /* Header */
+    .topbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 12px 16px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      box-shadow: var(--shadow);
+    }
+    .topbar-left h1 {
+      margin: 0;
+      font-size: 17px;
+      font-weight: 700;
+      letter-spacing: -0.01em;
+    }
+    .meta-line {
+      margin-top: 2px;
+      font-size: 12px;
+      color: var(--text-muted);
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      align-items: center;
+    }
+    .topbar-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 11px;
+      border-radius: 6px;
+      border: 1px solid var(--border-strong);
+      background: var(--btn-bg);
+      color: var(--text);
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .btn:hover:not(:disabled) { background: var(--btn-hover); }
+    .btn:disabled { opacity: 0.6; cursor: wait; }
+
+    /* KPI Row */
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(6, minmax(0, 1fr));
+      gap: 10px;
+    }
+    @media (max-width: 1180px) {
+      .kpi-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    }
+    @media (max-width: 680px) {
+      .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
+    .kpi-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 10px 12px;
+      box-shadow: var(--shadow);
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 4px;
+    }
+    .kpi-label {
+      font-size: 11px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--text-soft);
+    }
+    .kpi-value {
+      font-size: 22px;
+      font-weight: 700;
+      line-height: 1.15;
+    }
+    .kpi-sub {
+      font-size: 11px;
+      color: var(--text-muted);
+      display: flex;
+      flex-wrap: wrap;
+      gap: 5px;
+      align-items: center;
+    }
+
+    /* Status pills & text */
+    .st-crit { color: var(--crit); }
+    .st-warn { color: var(--warn); }
+    .st-ok { color: var(--ok); }
+    .st-unk { color: var(--unk); }
+
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      padding: 1px 6px;
+      border-radius: 4px;
+      font-size: 11px;
+      font-weight: 600;
+      border: 1px solid transparent;
+      white-space: nowrap;
+    }
+    .badge-crit { color: var(--crit); background: var(--crit-bg); border-color: var(--crit-border); }
+    .badge-warn { color: var(--warn); background: var(--warn-bg); border-color: var(--warn-border); }
+    .badge-ok { color: var(--ok); background: var(--ok-bg); border-color: var(--ok-border); }
+    .badge-unk { color: var(--unk); background: var(--unk-bg); border-color: var(--unk-border); }
+    .badge-neutral { color: var(--text-muted); background: var(--surface-alt); border-color: var(--border); }
+
+    /* Cards & Sections */
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      box-shadow: var(--shadow);
+      overflow: hidden;
+    }
+    .card-header {
+      padding: 10px 14px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      background: var(--surface-alt);
+    }
+    .card-title {
+      font-size: 14px;
+      font-weight: 700;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .controls {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 7px;
+    }
+    input[type="text"], select {
+      padding: 5px 8px;
+      font-size: 12px;
+      border: 1px solid var(--border-strong);
+      border-radius: 5px;
+      background: var(--surface);
+      color: var(--text);
+    }
+    input[type="text"] { min-width: 185px; }
+
+    /* Tables */
+    .table-wrap {
+      overflow: auto;
+      max-height: 410px;
+    }
+    .table-wrap.fleet-wrap {
+      max-height: 520px;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 12.5px;
+    }
+    th, td {
+      padding: 6px 10px;
+      border-bottom: 1px solid var(--border);
+      text-align: left;
+      white-space: nowrap;
+    }
+    th {
+      position: sticky;
+      top: 0;
+      z-index: 2;
+      background: var(--surface-alt);
+      font-size: 11px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.03em;
+      color: var(--text-muted);
+      cursor: pointer;
+      user-select: none;
+    }
+    th:hover { color: var(--text); }
+    th .sort-ind { margin-left: 3px; opacity: 0.7; }
+    tbody tr { cursor: pointer; }
+    tbody tr:hover { background: var(--row-hover); }
+    td.wrap-cell { white-space: normal; min-width: 260px; }
+    .reason-list {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px;
+    }
+
+    /* Charts 2x2 */
+    .charts-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 12px;
+    }
+    @media (max-width: 980px) {
+      .charts-grid { grid-template-columns: 1fr; }
+    }
+    .chart-body {
+      padding: 12px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .bar-row {
+      display: grid;
+      grid-template-columns: 125px 1fr 68px;
+      align-items: center;
+      gap: 8px;
+      font-size: 12px;
+    }
+    .bar-row.clickable { cursor: pointer; border-radius: 4px; padding: 2px 4px; margin: -2px -4px; }
+    .bar-row.clickable:hover { background: var(--row-hover); }
+    .bar-label {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      font-weight: 600;
+    }
+    .bar-track {
+      position: relative;
+      height: 16px;
+      background: var(--surface-alt);
+      border: 1px solid var(--border);
+      border-radius: 4px;
+      overflow: hidden;
+    }
+    .bar-fill {
+      height: 100%;
+      border-radius: 3px;
+      transition: width 0.2s ease;
+    }
+    .fill-ok { background: var(--ok); }
+    .fill-warn { background: var(--warn); }
+    .fill-crit { background: var(--crit); }
+    .fill-unk { background: var(--unk); }
+    .threshold-line {
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      width: 0;
+      border-left: 1.5px dashed var(--crit);
+      opacity: 0.75;
+      pointer-events: none;
+    }
+    .bar-val {
+      text-align: right;
+      font-variant-numeric: tabular-nums;
+      color: var(--text-muted);
+    }
+
+    .speed-split {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 12px;
+    }
+    @media (max-width: 600px) {
+      .speed-split { grid-template-columns: 1fr; }
+    }
+    .speed-box {
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 10px;
+      background: var(--surface-alt);
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+    }
+    .speed-box-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-weight: 700;
+      font-size: 12px;
+    }
+
+    /* Drawer */
+    .drawer-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(15, 23, 42, 0.45);
+      z-index: 40;
+      display: none;
+    }
+    .drawer-backdrop.open { display: block; }
+    .drawer {
+      position: fixed;
+      top: 0;
+      right: 0;
+      width: min(640px, 95vw);
+      height: 100vh;
+      background: var(--surface);
+      border-left: 1px solid var(--border);
+      z-index: 50;
+      transform: translateX(100%);
+      transition: transform 0.18s ease;
+      display: flex;
+      flex-direction: column;
+    }
+    .drawer.open { transform: translateX(0); }
+    .drawer-head {
+      padding: 12px 16px;
+      border-bottom: 1px solid var(--border);
+      background: var(--surface-alt);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+    }
+    .drawer-body {
+      padding: 14px 16px 28px;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+    .detail-group {
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      overflow: hidden;
+    }
+    .detail-group-title {
+      padding: 6px 10px;
+      font-size: 11px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      background: var(--surface-alt);
+      border-bottom: 1px solid var(--border);
+      color: var(--text-muted);
+    }
+    .kv-grid {
+      display: grid;
+      grid-template-columns: 175px 1fr;
+    }
+    .kv-row {
+      display: contents;
+    }
+    .kv-key, .kv-val {
+      padding: 5px 10px;
+      border-bottom: 1px solid var(--border);
+      font-size: 12px;
+      word-break: break-word;
+    }
+    .kv-key {
+      color: var(--text-muted);
+      background: var(--surface-alt);
+      font-weight: 600;
+    }
+    .pre-box {
+      margin: 0;
+      padding: 8px 10px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 11.5px;
+      white-space: pre-wrap;
+      word-break: break-word;
+      background: var(--surface);
+    }
+    .empty-state {
+      padding: 20px;
+      text-align: center;
+      color: var(--text-muted);
+    }
+    .error-banner {
+      padding: 10px 14px;
+      border-radius: 6px;
+      border: 1px solid var(--crit-border);
+      background: var(--crit-bg);
+      color: var(--crit);
+      font-weight: 600;
+      display: none;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header class="topbar">
+      <div class="topbar-left">
+        <h1>Warehouse Bot Fleet Health</h1>
+        <div class="meta-line">
+          <span id="data-as-of">Data as of loading...</span>
+          <span id="meta-extra" class="mono"></span>
+        </div>
+      </div>
+      <div class="topbar-actions">
+        <button id="btn-reload" class="btn" type="button">Reload file</button>
+        <button id="btn-theme" class="btn" type="button">Dark mode</button>
+      </div>
+    </header>
+
+    <div id="error-banner" class="error-banner"></div>
+
+    <!-- 1. KPI Row -->
+    <section class="kpi-grid" id="kpi-grid"></section>
+
+    <!-- 2. Problem List -->
+    <section class="card">
+      <div class="card-header">
+        <div class="card-title">
+          <span>Problem List</span>
+          <span id="problem-count-badge" class="badge badge-neutral">0</span>
+        </div>
+        <div class="controls">
+          <input id="prob-search" type="text" placeholder="Search ID, IP, reason..." />
+          <select id="prob-sev">
+            <option value="all">All Severities</option>
+            <option value="critical">Critical only</option>
+            <option value="warning">Warning only</option>
+          </select>
+          <select id="prob-reason">
+            <option value="all">All Reasons</option>
+            <option value="dead_bot">dead_bot</option>
+            <option value="bot_error">bot_status = error</option>
+            <option value="disk_high">Disk &gt; threshold</option>
+            <option value="mem_high">RAM &gt; threshold</option>
+            <option value="time_drift">Time drift &gt; threshold</option>
+            <option value="ntp_unsynced">ntp_synced = no</option>
+            <option value="map_missing">map_status = missing</option>
+            <option value="map_group">map_group != G1</option>
+            <option value="plc_no">plc_configured = no</option>
+            <option value="vda_mismatch">vda_version differs</option>
+          </select>
+          <select id="prob-type">
+            <option value="all">All Types</option>
+            <option value="VTM">VTM</option>
+            <option value="HTM">HTM</option>
+          </select>
+        </div>
+      </div>
+      <div class="table-wrap">
+        <table id="problem-table">
+          <thead>
+            <tr>
+              <th data-sort="id">ID <span class="sort-ind"></span></th>
+              <th data-sort="ip">IP <span class="sort-ind"></span></th>
+              <th data-sort="bot_type">Type <span class="sort-ind"></span></th>
+              <th data-sort="bot_status">Status <span class="sort-ind"></span></th>
+              <th data-sort="severity">Severity <span class="sort-ind"></span></th>
+              <th data-sort="alert_count">Alerts <span class="sort-ind"></span></th>
+              <th data-sort="reasons">Reasons <span class="sort-ind"></span></th>
+            </tr>
+          </thead>
+          <tbody id="problem-tbody"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- 4. Charts -->
+    <section class="charts-grid">
+      <div class="card">
+        <div class="card-header">
+          <div class="card-title">Bots per vda_version</div>
+          <span id="vda-mode-label" class="badge badge-ok"></span>
+        </div>
+        <div class="chart-body" id="chart-vda"></div>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <div class="card-title">forward_top_speed (VTM vs HTM)</div>
+          <span class="badge badge-neutral">without_load · active config dir</span>
+        </div>
+        <div class="chart-body">
+          <div class="speed-split" id="chart-speed"></div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <div class="card-title">Top 10 Bots by Disk %</div>
+          <span id="disk-thresh-label" class="badge badge-neutral"></span>
+        </div>
+        <div class="chart-body" id="chart-disk"></div>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <div class="card-title">Top 10 Bots by RAM %</div>
+          <span id="ram-thresh-label" class="badge badge-neutral"></span>
+        </div>
+        <div class="chart-body" id="chart-ram"></div>
+      </div>
+    </section>
+
+    <!-- 3. Fleet Table -->
+    <section class="card">
+      <div class="card-header">
+        <div class="card-title">
+          <span>Fleet Table</span>
+          <span id="fleet-count-badge" class="badge badge-neutral">0</span>
+        </div>
+        <div class="controls">
+          <input id="fleet-search" type="text" placeholder="Search id, ip, vda, map, hostname..." />
+          <select id="fleet-type">
+            <option value="all">All VTM / HTM</option>
+            <option value="VTM">VTM</option>
+            <option value="HTM">HTM</option>
+            <option value="unknown">unknown</option>
+          </select>
+          <select id="fleet-status">
+            <option value="all">All Statuses</option>
+          </select>
+          <button id="btn-csv" class="btn" type="button">Export CSV</button>
+        </div>
+      </div>
+      <div class="table-wrap fleet-wrap">
+        <table id="fleet-table">
+          <thead>
+            <tr>
+              <th data-sort="id">id <span class="sort-ind"></span></th>
+              <th data-sort="ip">ip <span class="sort-ind"></span></th>
+              <th data-sort="bot_type">VTM/HTM <span class="sort-ind"></span></th>
+              <th data-sort="vda_version">vda_version <span class="sort-ind"></span></th>
+              <th data-sort="bot_status">status <span class="sort-ind"></span></th>
+              <th data-sort="map_group">map_group <span class="sort-ind"></span></th>
+              <th data-sort="plc_configured">plc_configured <span class="sort-ind"></span></th>
+              <th data-sort="mem_used_pct">RAM % <span class="sort-ind"></span></th>
+              <th data-sort="disk_max_pct">disk % <span class="sort-ind"></span></th>
+              <th data-sort="time_drift_sec">drift <span class="sort-ind"></span></th>
+            </tr>
+          </thead>
+          <tbody id="fleet-tbody"></tbody>
+        </table>
+      </div>
+    </section>
+  </div>
+
+  <!-- 5. Bot Detail Panel -->
+  <div id="drawer-backdrop" class="drawer-backdrop"></div>
+  <aside id="bot-drawer" class="drawer" aria-hidden="true">
+    <div class="drawer-head">
+      <div>
+        <strong id="drawer-title" style="font-size: 15px;">Bot Details</strong>
+        <div id="drawer-subtitle" class="mono" style="color: var(--text-muted); font-size: 12px;"></div>
+      </div>
+      <button id="drawer-close" class="btn" type="button">Close</button>
+    </div>
+    <div id="drawer-body" class="drawer-body"></div>
+  </aside>
+
+  <script>
+    const state = {
+      data: null,
+      botById: new Map(),
+      probSort: { key: "severity", dir: "asc" },
+      fleetSort: { key: "id", dir: "asc" },
+      filteredFleet: [],
+    };
+
+    function esc(val) {
+      return String(val ?? "unknown")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+    }
+
+    function fmtNum(val, suffix = "", digits = 1) {
+      if (val === null || val === undefined) return "unknown";
+      const n = Number(val);
+      if (Number.isNaN(n)) return "unknown";
+      return `${Number.isInteger(n) ? n : n.toFixed(digits)}${suffix}`;
+    }
+
+    function fmtDrift(val) {
+      if (val === null || val === undefined) return "unknown";
+      const n = Number(val);
+      if (Number.isNaN(n)) return "unknown";
+      return `${n >= 0 ? "+" : ""}${n.toFixed(2)}s`;
+    }
+
+    function statusBadge(text, level) {
+      const cls = (level === "critical" || level === "crit") ? "badge-crit"
+        : (level === "warning" || level === "warn") ? "badge-warn"
+        : level === "ok" ? "badge-ok"
+        : "badge-unk";
+      return `<span class="badge ${cls}">${esc(text)}</span>`;
+    }
+
+    function compareVals(a, b, key, dir) {
+      const mult = dir === "asc" ? 1 : -1;
+      let va = a[key];
+      let vb = b[key];
+
+      if (key === "id") {
+        const na = /^\d+$/.test(va) ? Number(va) : Infinity;
+        const nb = /^\d+$/.test(vb) ? Number(vb) : Infinity;
+        if (na !== nb) return (na - nb) * mult;
+      }
+      if (key === "severity") {
+        const rank = { critical: 0, warning: 1, unknown: 2, ok: 3 };
+        return ((rank[va] ?? 9) - (rank[vb] ?? 9)) * mult;
+      }
+      if (key === "reasons") {
+        va = (a.reasons || []).join("; ");
+        vb = (b.reasons || []).join("; ");
+      }
+      if (va === null || va === undefined || va === "unknown") va = dir === "asc" ? Infinity : -Infinity;
+      if (vb === null || vb === undefined || vb === "unknown") vb = dir === "asc" ? Infinity : -Infinity;
+
+      if (typeof va === "number" && typeof vb === "number") {
+        return (va - vb) * mult;
+      }
+      return String(va).localeCompare(String(vb), undefined, { numeric: true }) * mult;
+    }
+
+    function initTheme() {
+      const saved = localStorage.getItem("fleet_theme") || "light";
+      document.documentElement.setAttribute("data-theme", saved);
+      document.getElementById("btn-theme").textContent = saved === "dark" ? "Light mode" : "Dark mode";
+    }
+
+    document.getElementById("btn-theme").addEventListener("click", () => {
+      const cur = document.documentElement.getAttribute("data-theme");
+      const next = cur === "dark" ? "light" : "dark";
+      document.documentElement.setAttribute("data-theme", next);
+      localStorage.setItem("fleet_theme", next);
+      document.getElementById("btn-theme").textContent = next === "dark" ? "Light mode" : "Dark mode";
+    });
+
+    function renderKPIs(d) {
+      const k = d.kpis;
+      const t = d.thresholds;
+      const mapPills = k.map_groups.map((mg) => {
+        const lvl = mg.group === t.expected_map_group ? "ok" : (mg.group === "unknown" ? "unk" : "warn");
+        return statusBadge(`${mg.group}: ${mg.count}`, lvl);
+      }).join(" ");
+
+      const alertCardCls = k.critical_alerts > 0 ? "st-crit" : (k.warning_alerts > 0 ? "st-warn" : "st-ok");
+
+      document.getElementById("kpi-grid").innerHTML = `
+        <div class="kpi-card">
+          <div class="kpi-label">Total Bots</div>
+          <div class="kpi-value">${k.total_bots}</div>
+          <div class="kpi-sub">
+            <span>HTM: ${d.bots.filter(b => b.bot_type === "HTM").length}</span>
+            <span>·</span>
+            <span>VTM: ${d.bots.filter(b => b.bot_type === "VTM").length}</span>
+          </div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Reachable</div>
+          <div class="kpi-value st-ok">${k.reachable}</div>
+          <div class="kpi-sub">${k.total_bots ? ((k.reachable / k.total_bots) * 100).toFixed(1) : 0}% of fleet</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">dead_bot</div>
+          <div class="kpi-value ${k.dead_bot > 0 ? "st-crit" : "st-ok"}">${k.dead_bot}</div>
+          <div class="kpi-sub">Unreachable bots</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">PLC Configured</div>
+          <div class="kpi-value st-ok">${k.plc_yes} <span style="font-size:13px;font-weight:500;color:var(--text-muted)">yes</span></div>
+          <div class="kpi-sub">
+            ${statusBadge(`no: ${k.plc_no}`, k.plc_no > 0 ? "warn" : "ok")}
+            ${statusBadge(`other: ${k.plc_other}`, "unk")}
+          </div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Map Groups</div>
+          <div class="kpi-sub" style="margin-top:2px;">${mapPills}</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Total Alerts</div>
+          <div class="kpi-value ${alertCardCls}">${k.total_alerts}</div>
+          <div class="kpi-sub">
+            ${statusBadge(`crit: ${k.critical_alerts}`, k.critical_alerts > 0 ? "crit" : "ok")}
+            ${statusBadge(`warn: ${k.warning_alerts}`, k.warning_alerts > 0 ? "warn" : "ok")}
+          </div>
+        </div>
+      `;
+    }
+
+    function updateSortIndicators(tableId, sortState) {
+      document.querySelectorAll(`#${tableId} th[data-sort]`).forEach((th) => {
+        const ind = th.querySelector(".sort-ind");
+        if (th.dataset.sort === sortState.key) {
+          ind.textContent = sortState.dir === "asc" ? "▲" : "▼";
+        } else {
+          ind.textContent = "";
+        }
+      });
+    }
+
+    function renderProblemTable() {
+      const d = state.data;
+      if (!d) return;
+      const q = document.getElementById("prob-search").value.trim().toLowerCase();
+      const sev = document.getElementById("prob-sev").value;
+      const reason = document.getElementById("prob-reason").value;
+      const btype = document.getElementById("prob-type").value;
+
+      let rows = d.problems.filter((p) => {
+        if (sev !== "all" && p.severity !== sev) return false;
+        if (btype !== "all" && p.bot_type !== btype) return false;
+        if (reason !== "all" && !p.reason_codes.includes(reason)) return false;
+        if (q) {
+          const hay = `${p.id} ${p.ip} ${p.bot_status} ${p.reasons.join(" ")}`.toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+        return true;
+      });
+
+      rows.sort((a, b) => compareVals(a, b, state.probSort.key, state.probSort.dir));
+      updateSortIndicators("problem-table", state.probSort);
+
+      const badge = document.getElementById("problem-count-badge");
+      badge.textContent = `${rows.length} / ${d.problems.length} bots`;
+      badge.className = `badge ${rows.length ? "badge-crit" : "badge-ok"}`;
+
+      const tbody = document.getElementById("problem-tbody");
+      if (!rows.length) {
+        tbody.innerHTML = `<tr><td colspan="7" class="empty-state">No matching problem bots.</td></tr>`;
+        return;
+      }
+
+      tbody.innerHTML = rows.map((p) => {
+        const stLevel = p.bot_status === "dead_bot" || p.bot_status === "error"
+          ? "critical"
+          : (p.bot_status === "unknown" ? "unknown" : "ok");
+        const reasonsHtml = p.alerts.map((a) => statusBadge(a.text, a.severity)).join("");
+        return `
+          <tr data-bot-id="${esc(p.id)}">
+            <td class="mono"><strong>${esc(p.id)}</strong></td>
+            <td class="mono">${esc(p.ip)}</td>
+            <td>${esc(p.bot_type)}</td>
+            <td>${statusBadge(p.bot_status, stLevel)}</td>
+            <td>${statusBadge(p.severity, p.severity)}</td>
+            <td class="mono">${p.alert_count}</td>
+            <td class="wrap-cell"><div class="reason-list">${reasonsHtml}</div></td>
+          </tr>
+        `;
+      }).join("");
+    }
+
+    function renderCharts(d) {
+      const t = d.thresholds;
+      // 1. VDA versions
+      const vdaRows = d.charts.vda_versions;
+      const vdaMax = Math.max(1, ...vdaRows.map((r) => r.count));
+      document.getElementById("vda-mode-label").textContent = `mode: ${d.meta.fleet_vda_mode || "unknown"}`;
+      document.getElementById("chart-vda").innerHTML = vdaRows.map((r) => {
+        const pct = (r.count / vdaMax) * 100;
+        const fillCls = r.status === "critical" ? "fill-crit"
+          : r.status === "warning" ? "fill-warn"
+          : r.status === "ok" ? "fill-ok" : "fill-unk";
+        return `
+          <div class="bar-row">
+            <div class="bar-label mono" title="${esc(r.version)}">${esc(r.version)}</div>
+            <div class="bar-track"><div class="bar-fill ${fillCls}" style="width:${pct}%"></div></div>
+            <div class="bar-val mono">${r.count}</div>
+          </div>
+        `;
+      }).join("");
+
+      // 2. forward_top_speed VTM vs HTM
+      const speedHtml = ["VTM", "HTM"].map((grp) => {
+        const info = d.charts.forward_top_speed[grp];
+        const maxCnt = Math.max(1, ...info.bars.map((b) => b.count));
+        const barsHtml = info.bars.map((b) => {
+          const pct = (b.count / maxCnt) * 100;
+          const fillCls = b.value === "unknown" ? "fill-unk" : (b.differs ? "fill-warn" : "fill-ok");
+          const diffNote = b.differs ? ` · differs: ${b.bot_ids.join(", ")}` : "";
+          return `
+            <div class="bar-row" title="${esc(b.value)} m/s (${b.count} bots${esc(diffNote)})">
+              <div class="bar-label mono">${esc(b.value)}${b.value === "unknown" ? "" : " m/s"}</div>
+              <div class="bar-track"><div class="bar-fill ${fillCls}" style="width:${pct}%"></div></div>
+              <div class="bar-val mono">${b.count}</div>
+            </div>
+          `;
+        }).join("");
+        const diffBotsHtml = info.differing_bots.length
+          ? `<div class="kpi-sub">${statusBadge(`${info.differing_bots.length} differ: ${info.differing_bots.join(", ")}`, "warn")}</div>`
+          : `<div class="kpi-sub">${statusBadge("0 differing from mode", "ok")}</div>`;
+        return `
+          <div class="speed-box">
+            <div class="speed-box-head">
+              <span>${grp} (${info.total})</span>
+              <span class="badge badge-ok">mode: ${esc(info.mode ?? "unknown")} m/s</span>
+            </div>
+            ${barsHtml}
+            ${diffBotsHtml}
+          </div>
+        `;
+      }).join("");
+      document.getElementById("chart-speed").innerHTML = speedHtml;
+
+      // 3. Top 10 Disk %
+      document.getElementById("disk-thresh-label").textContent = `alert > ${t.disk_max_pct}%`;
+      document.getElementById("chart-disk").innerHTML = d.charts.top_disk.length
+        ? d.charts.top_disk.map((r) => {
+            const fillCls = r.status === "critical" ? "fill-crit" : (r.status === "warning" ? "fill-warn" : "fill-ok");
+            const detail = `/=${r.root_pct ?? "?"}% /userdata=${r.userdata_pct ?? "?"}%`;
+            return `
+              <div class="bar-row clickable" data-bot-id="${esc(r.id)}" title="Bot ${esc(r.id)} (${esc(r.ip)}): ${detail}">
+                <div class="bar-label mono">Bot ${esc(r.id)} (${esc(r.bot_type)})</div>
+                <div class="bar-track">
+                  <div class="bar-fill ${fillCls}" style="width:${Math.min(100, r.value)}%"></div>
+                  <div class="threshold-line" style="left:${t.disk_max_pct}%"></div>
+                </div>
+                <div class="bar-val mono">${r.value.toFixed(0)}%</div>
+              </div>
+            `;
+          }).join("")
+        : `<div class="empty-state">No disk data available.</div>`;
+
+      // 4. Top 10 RAM %
+      document.getElementById("ram-thresh-label").textContent = `alert > ${t.mem_max_pct}%`;
+      document.getElementById("chart-ram").innerHTML = d.charts.top_ram.length
+        ? d.charts.top_ram.map((r) => {
+            const fillCls = r.status === "critical" ? "fill-crit" : (r.status === "warning" ? "fill-warn" : "fill-ok");
+            return `
+              <div class="bar-row clickable" data-bot-id="${esc(r.id)}" title="Bot ${esc(r.id)} (${esc(r.ip)}): ${r.mem_used_mb ?? "?"}/${r.mem_total_mb ?? "?"} MB">
+                <div class="bar-label mono">Bot ${esc(r.id)} (${esc(r.bot_type)})</div>
+                <div class="bar-track">
+                  <div class="bar-fill ${fillCls}" style="width:${Math.min(100, r.value)}%"></div>
+                  <div class="threshold-line" style="left:${t.mem_max_pct}%"></div>
+                </div>
+                <div class="bar-val mono">${r.value.toFixed(1)}%</div>
+              </div>
+            `;
+          }).join("")
+        : `<div class="empty-state">No memory data available.</div>`;
+    }
+
+    function populateStatusFilter(d) {
+      const sel = document.getElementById("fleet-status");
+      const cur = sel.value;
+      const statuses = Array.from(new Set(d.bots.map((b) => b.bot_status))).sort();
+      sel.innerHTML = `<option value="all">All Statuses</option>` +
+        statuses.map((s) => `<option value="${esc(s)}">${esc(s)}</option>`).join("");
+      if (statuses.includes(cur)) sel.value = cur;
+    }
+
+    function renderFleetTable() {
+      const d = state.data;
+      if (!d) return;
+      const t = d.thresholds;
+      const modeVda = d.meta.fleet_vda_mode;
+      const q = document.getElementById("fleet-search").value.trim().toLowerCase();
+      const btype = document.getElementById("fleet-type").value;
+      const st = document.getElementById("fleet-status").value;
+
+      let rows = d.bots.filter((b) => {
+        if (btype !== "all" && b.bot_type !== btype) return false;
+        if (st !== "all" && b.bot_status !== st) return false;
+        if (q) {
+          const hay = `${b.id} ${b.ip} ${b.bot_type} ${b.vda_version} ${b.bot_status} ${b.map_group} ${b.hostname}`.toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+        return true;
+      });
+
+      rows.sort((a, b) => compareVals(a, b, state.fleetSort.key, state.fleetSort.dir));
+      state.filteredFleet = rows;
+      updateSortIndicators("fleet-table", state.fleetSort);
+
+      document.getElementById("fleet-count-badge").textContent = `${rows.length} / ${d.bots.length} bots`;
+
+      const tbody = document.getElementById("fleet-tbody");
+      if (!rows.length) {
+        tbody.innerHTML = `<tr><td colspan="10" class="empty-state">No bots match current filters.</td></tr>`;
+        return;
+      }
+
+      tbody.innerHTML = rows.map((b) => {
+        const isDead = b.bot_status === "dead_bot";
+        const stLevel = isDead || b.bot_status === "error" ? "critical" : (b.bot_status === "unknown" ? "unknown" : "ok");
+        const vdaLevel = b.vda_version === "dead_bot" ? "critical"
+          : b.vda_version === "unknown" ? "unknown"
+          : (modeVda && b.vda_version !== modeVda ? "warning" : "ok");
+        const mapLevel = isDead ? "unknown"
+          : (b.map_status === "missing" ? "critical"
+          : (b.map_group !== t.expected_map_group ? "warning" : "ok"));
+        const plcLevel = b.plc_configured === "yes" ? "ok"
+          : b.plc_configured === "no" ? "warning"
+          : b.plc_configured === "dead_bot" ? "critical" : "unknown";
+
+        const ramCls = b.mem_used_pct === null ? "st-unk" : (b.mem_used_pct > t.mem_max_pct ? "st-crit" : "");
+        const diskCls = b.disk_max_pct === null ? "st-unk" : (b.disk_max_pct > t.disk_max_pct ? "st-crit" : "");
+        const driftCls = b.time_drift_sec === null ? "st-unk"
+          : (Math.abs(b.time_drift_sec) > t.time_drift_max_sec ? "st-warn" : "");
+
+        return `
+          <tr data-bot-id="${esc(b.id)}">
+            <td class="mono"><strong>${esc(b.id)}</strong></td>
+            <td class="mono">${esc(b.ip)}</td>
+            <td>${esc(b.bot_type)}</td>
+            <td>${statusBadge(b.vda_version, vdaLevel)}</td>
+            <td>${statusBadge(b.bot_status, stLevel)}</td>
+            <td>${statusBadge(b.map_group, mapLevel)}</td>
+            <td>${statusBadge(b.plc_configured, plcLevel)}</td>
+            <td class="mono ${ramCls}">${fmtNum(b.mem_used_pct, "%")}</td>
+            <td class="mono ${diskCls}">${fmtNum(b.disk_max_pct, "%", 0)}</td>
+            <td class="mono ${driftCls}">${fmtDrift(b.time_drift_sec)}</td>
+          </tr>
+        `;
+      }).join("");
+    }
+
+    function openBotDrawer(botId) {
+      const b = state.botById.get(String(botId));
+      if (!b) return;
+
+      document.getElementById("drawer-title").textContent = `Bot ${b.id} (${b.bot_type})`;
+      document.getElementById("drawer-subtitle").textContent = `${b.ip} · ${b.api_version} · collected ${b.collected_at}`;
+
+      const kv = (rows) => `
+        <div class="kv-grid">
+          ${rows.map(([k, v]) => `
+            <div class="kv-row">
+              <div class="kv-key mono">${esc(k)}</div>
+              <div class="kv-val mono">${esc(v === null || v === undefined ? "unknown" : v)}</div>
+            </div>
+          `).join("")}
+        </div>
+      `;
+
+      const alertsSection = b.alerts.length
+        ? `<div class="detail-group">
+            <div class="detail-group-title">Active Alerts (${b.alerts.length})</div>
+            <div style="padding:8px 10px;display:flex;flex-wrap:wrap;gap:6px;">
+              ${b.alerts.map((a) => statusBadge(a.text, a.severity)).join("")}
+            </div>
+          </div>`
+        : `<div class="detail-group">
+            <div class="detail-group-title">Health Status</div>
+            <div style="padding:8px 10px;">${statusBadge("No active alerts", "ok")}</div>
+          </div>`;
+
+      const speedEntries = Object.entries(b.speed_params || {});
+      const appEntries = Object.entries(b.apps || {});
+
+      document.getElementById("drawer-body").innerHTML = `
+        ${alertsSection}
+        <div class="detail-group">
+          <div class="detail-group-title">Identity</div>
+          ${kv([
+            ["id", b.id],
+            ["ip", b.ip],
+            ["bot_type", b.bot_type],
+            ["bot_status", b.bot_status],
+            ["vda_version", b.vda_version],
+            ["api_version", b.api_version],
+            ["collected_at", b.collected_at],
+            ["speed_config_dir", b.speed_config_dir],
+          ])}
+        </div>
+        <div class="detail-group">
+          <div class="detail-group-title">Map &amp; PLC</div>
+          ${kv([
+            ["map_status", b.map_status],
+            ["map_group", b.map_group],
+            ["map_md5", b.map_md5],
+            ["map_size_bytes", b.map_size_bytes],
+            ["map_modified", b.map_modified],
+            ["plc_configured", b.plc_configured],
+            ["plc_ab_master_ip", b.plc_ab_master_ip],
+          ])}
+        </div>
+        <div class="detail-group">
+          <div class="detail-group-title">Time &amp; System</div>
+          ${kv([
+            ["bot_time_utc", b.bot_time_utc],
+            ["time_drift_sec", b.time_drift_sec],
+            ["ntp_synced", b.ntp_synced],
+            ["sys.hostname", b.hostname],
+            ["sys.uptime", b.uptime],
+            ["sys.cpu_load", b.cpu_load],
+            ["sys.cpu_temp_c", b.cpu_temp_c !== null ? `${b.cpu_temp_c} °C` : "unknown"],
+          ])}
+        </div>
+        <div class="detail-group">
+          <div class="detail-group-title">Memory &amp; Top Processes</div>
+          ${kv([
+            ["sys.mem_total_mb", b.mem_total_mb !== null ? `${b.mem_total_mb} MB` : "unknown"],
+            ["sys.mem_used_mb", b.mem_used_mb !== null ? `${b.mem_used_mb} MB` : "unknown"],
+            ["sys.mem_available_mb", b.mem_available_mb !== null ? `${b.mem_available_mb} MB` : "unknown"],
+            ["sys.mem_used_pct", fmtNum(b.mem_used_pct, "%")],
+            ["sys.swap_mb", b.swap_mb],
+          ])}
+          <div class="detail-group-title" style="border-top:1px solid var(--border);">sys.top_mem_procs</div>
+          <pre class="pre-box">${esc(b.top_mem_procs)}</pre>
+        </div>
+        <div class="detail-group">
+          <div class="detail-group-title">Disk</div>
+          ${kv([
+            ["/ use%", fmtNum(b.disk_root_pct, "%", 0)],
+            ["/userdata use%", fmtNum(b.disk_userdata_pct, "%", 0)],
+            ["sys.disk_root", b.disk_root_raw],
+          ])}
+          <div class="detail-group-title" style="border-top:1px solid var(--border);">sys.disk_all (full)</div>
+          <pre class="pre-box">${esc(b.disk_all_raw)}</pre>
+        </div>
+        <div class="detail-group">
+          <div class="detail-group-title">Speed Parameters (${speedEntries.length}) · active forward_top_speed: ${fmtNum(b.forward_top_speed, " m/s", 2)}</div>
+          ${speedEntries.length ? kv(speedEntries) : `<div class="empty-state">No speed parameters recorded.</div>`}
+        </div>
+        <div class="detail-group">
+          <div class="detail-group-title">Apps (${appEntries.length})</div>
+          ${appEntries.length ? kv(appEntries) : `<div class="empty-state">No app versions recorded.</div>`}
+        </div>
+      `;
+
+      document.getElementById("drawer-backdrop").classList.add("open");
+      document.getElementById("bot-drawer").classList.add("open");
+      document.getElementById("bot-drawer").setAttribute("aria-hidden", "false");
+    }
+
+    function closeDrawer() {
+      document.getElementById("drawer-backdrop").classList.remove("open");
+      document.getElementById("bot-drawer").classList.remove("open");
+      document.getElementById("bot-drawer").setAttribute("aria-hidden", "true");
+    }
+
+    document.getElementById("drawer-close").addEventListener("click", closeDrawer);
+    document.getElementById("drawer-backdrop").addEventListener("click", closeDrawer);
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") closeDrawer();
+    });
+
+    // Click delegation for bot rows & top-10 bars
+    document.addEventListener("click", (e) => {
+      const target = e.target.closest("[data-bot-id]");
+      if (target) openBotDrawer(target.dataset.botId);
+    });
+
+    // Table sorting
+    document.querySelectorAll("#problem-table th[data-sort]").forEach((th) => {
+      th.addEventListener("click", () => {
+        const key = th.dataset.sort;
+        if (state.probSort.key === key) {
+          state.probSort.dir = state.probSort.dir === "asc" ? "desc" : "asc";
+        } else {
+          state.probSort = { key, dir: "asc" };
+        }
+        renderProblemTable();
+      });
+    });
+
+    document.querySelectorAll("#fleet-table th[data-sort]").forEach((th) => {
+      th.addEventListener("click", () => {
+        const key = th.dataset.sort;
+        if (state.fleetSort.key === key) {
+          state.fleetSort.dir = state.fleetSort.dir === "asc" ? "desc" : "asc";
+        } else {
+          state.fleetSort = { key, dir: "asc" };
+        }
+        renderFleetTable();
+      });
+    });
+
+    // Filters
+    ["prob-search", "prob-sev", "prob-reason", "prob-type"].forEach((id) => {
+      document.getElementById(id).addEventListener("input", renderProblemTable);
+      document.getElementById(id).addEventListener("change", renderProblemTable);
+    });
+    ["fleet-search", "fleet-type", "fleet-status"].forEach((id) => {
+      document.getElementById(id).addEventListener("input", renderFleetTable);
+      document.getElementById(id).addEventListener("change", renderFleetTable);
+    });
+
+    // CSV export of current view
+    document.getElementById("btn-csv").addEventListener("click", () => {
+      const cols = [
+        ["id", (b) => b.id],
+        ["ip", (b) => b.ip],
+        ["VTM/HTM", (b) => b.bot_type],
+        ["vda_version", (b) => b.vda_version],
+        ["status", (b) => b.bot_status],
+        ["map_group", (b) => b.map_group],
+        ["plc_configured", (b) => b.plc_configured],
+        ["RAM %", (b) => fmtNum(b.mem_used_pct, "")],
+        ["disk %", (b) => fmtNum(b.disk_max_pct, "", 0)],
+        ["drift", (b) => b.time_drift_sec === null ? "unknown" : b.time_drift_sec],
+      ];
+      const csvEsc = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+      const lines = [cols.map((c) => csvEsc(c[0])).join(",")];
+      for (const b of state.filteredFleet) {
+        lines.push(cols.map((c) => csvEsc(c[1](b))).join(","));
+      }
+      const blob = new Blob([lines.join("\n")], { type: "text/csv;charset=utf-8;" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `fleet_view_${new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-")}.csv`;
+      a.click();
+      URL.revokeObjectURL(url);
+    });
+
+    function renderAll(d) {
+      state.data = d;
+      state.botById = new Map(d.bots.map((b) => [String(b.id), b]));
+
+      document.getElementById("data-as-of").textContent = `Data as of ${d.meta.last_modified_display}`;
+      document.getElementById("meta-extra").textContent =
+        `${d.meta.file_name} (${d.meta.sheet_name}) · ${d.bots.length} bots · parsed in ${d.meta.load_ms}ms`;
+
+      renderKPIs(d);
+      renderProblemTable();
+      renderCharts(d);
+      populateStatusFilter(d);
+      renderFleetTable();
+    }
+
+    async function loadFleet(endpoint, method = "GET") {
+      const btn = document.getElementById("btn-reload");
+      const errBox = document.getElementById("error-banner");
+      errBox.style.display = "none";
+      btn.disabled = true;
+      btn.textContent = method === "POST" ? "Reloading..." : "Loading...";
+      try {
+        const res = await fetch(endpoint, { method });
+        const payload = await res.json();
+        if (!res.ok || payload.error) {
+          throw new Error(payload.error || `HTTP ${res.status}`);
+        }
+        renderAll(payload);
+      } catch (err) {
+        errBox.textContent = `Failed to load fleet data: ${err.message}`;
+        errBox.style.display = "block";
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "Reload file";
+      }
+    }
+
+    document.getElementById("btn-reload").addEventListener("click", () => loadFleet("/api/reload", "POST"));
+
+    initTheme();
+    loadFleet("/api/fleet", "GET");
+  </script>
+</body>
+</html>

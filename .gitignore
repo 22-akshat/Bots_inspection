@@ -3,3 +3,8 @@ node_modules
 .env
 .env.local
 .pgdata
+.venv
+dashboard/.venv
+__pycache__
+*.pyc
+*.xlsx
