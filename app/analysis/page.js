@@ -2,7 +2,7 @@
 import { useMemo, useState } from 'react';
 import Link from 'next/link';
 import TrendChart from '@/components/TrendChart';
-import { Bars, EmptyState, FleetTabs, Msg } from '@/components/ui';
+import { Bars, EmptyState, Msg } from '@/components/ui';
 import { analyze, distributions } from '@/lib/analysis';
 import { useApi, fmtDate } from '@/lib/useApi';
 
@@ -10,16 +10,15 @@ export default function Analysis() {
   const imports = useApi('/api/imports');
   const settings = useApi('/api/settings');
   const [sel, setSel] = useState('');
-  const [fleet, setFleet] = useState('ALL');
   const list = imports.data || [];
   const cur = sel || (list[0] ? String(list[0].id) : null);
   const snap = useApi(cur ? '/api/imports/' + cur : null);
 
-  const { counts, dist } = useMemo(() => {
-    if (!snap.data || !settings.data) return { counts: null, dist: null };
+  const dist = useMemo(() => {
+    if (!snap.data || !settings.data) return null;
     const { baselines, extraColumns } = settings.data;
     const model = analyze(snap.data.records, baselines, extraColumns);
-    return { counts: model.counts, dist: distributions(model, baselines, extraColumns) };
+    return distributions(model, baselines, extraColumns);
   }, [snap.data, settings.data]);
 
   const error = imports.error || settings.error || snap.error;
@@ -40,16 +39,15 @@ export default function Analysis() {
         <div className="card"><TrendChart imports={list} /></div>
       </section>
 
-      <div className="tools" style={{ justifyContent: 'space-between' }}>
+      <div className="tools">
         <label className="muted">Snapshot{' '}
           <select value={cur || ''} onChange={(e) => setSel(e.target.value)} aria-label="Choose import">
             {list.map((i) => <option key={i.id} value={i.id}>#{i.id} · {i.fileName} · {fmtDate(i.createdAt)}</option>)}
           </select>
         </label>
-        <FleetTabs value={fleet} onChange={setFleet} counts={counts ? { all: counts.total, htm: counts.htm, vtm: counts.vtm } : null} />
       </div>
 
-      {!dist ? <p className="muted">Loading…</p> : (fleet === 'ALL' ? ['HTM', 'VTM'] : [fleet]).map((type) => {
+      {!dist ? <p className="muted">Loading…</p> : ['HTM', 'VTM'].map((type) => {
         const appsMixed = dist.apps[type].filter((a) => a.versions.length > 1);
         return (
           <section key={type} className="sec">
