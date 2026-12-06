@@ -48,6 +48,9 @@ export default function ImportPage() {
     setSaving(true); setErr('');
     try {
       const res = await sendJson('/api/imports', 'POST', { fileName: parsed.fileName, note, records: parsed.records });
+      if (parsed.columnNames && parsed.columnNames.length) {
+        await sendJson('/api/settings', 'PUT', { excelColumns: parsed.columnNames }).catch(() => {});
+      }
       setSaved(res); setParsed(null); setNote(''); latest.reload();
     } catch (e) {
       setErr('Could not save: ' + e.message);

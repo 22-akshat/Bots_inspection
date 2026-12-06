@@ -215,3 +215,13 @@ button.kpi.active{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent)}
   .dash-split{grid-template-columns:1fr}
   .dash-table{max-height:65vh}
 }
+
+/* settings column browser */
+.col-browser{display:flex;flex-direction:column;gap:10px}
+.col-browser-top{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between}
+.col-browser-top input[type=search]{flex:1;min-width:220px}
+.col-list{max-height:340px;overflow-y:auto;border:1px solid var(--line);border-radius:8px;background:var(--bg)}
+.col-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:7px 10px;border-bottom:1px solid var(--line)}
+.col-row:last-child{border-bottom:0}
+.col-name{min-width:0;overflow-wrap:anywhere}
+.col-actions{flex-shrink:0}
