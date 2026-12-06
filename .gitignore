@@ -5,6 +5,7 @@ node_modules
 .pgdata
 .venv
 dashboard/.venv
+dashboard/runs
 __pycache__
 *.pyc
 *.xlsx
