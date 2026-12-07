@@ -227,7 +227,7 @@
     /* KPI Band */
     .kpi-band {
       display: grid;
-      grid-template-columns: repeat(6, minmax(0, 1fr));
+      grid-template-columns: repeat(5, minmax(0, 1fr));
       gap: 10px;
     }
     @media (max-width: 1120px) { .kpi-band { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
@@ -242,6 +242,9 @@
       flex-direction: column;
       gap: 3px;
     }
+    .kpi.clickable { cursor: pointer; }
+    .kpi.clickable:hover { border-color: var(--accent); }
+    .kpi.active-filter { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
     .kpi-label {
       font-size: 11px;
       font-weight: 700;
@@ -269,12 +272,18 @@
     .b-unk { color: var(--unk); background: var(--unk-bg); border-color: var(--unk-bd); }
     .b-neu { color: var(--muted); background: var(--surface-2); border-color: var(--border); }
 
-    /* Dashboard Grid: Left main + Right VDA chart ONLY */
+    /* Dashboard Grid: Left main + Right VDA/FW sidebar */
     .dash-grid {
       display: grid;
-      grid-template-columns: minmax(0, 1fr) 295px;
+      grid-template-columns: minmax(0, 1fr) 310px;
       gap: 14px;
       align-items: start;
+    }
+    .right-col {
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      min-width: 0;
     }
     @media (max-width: 960px) {
       .dash-grid { grid-template-columns: 1fr; }
@@ -513,6 +522,7 @@
       word-break: break-word;
     }
     .kv-k { background: var(--surface-2); color: var(--muted); font-weight: 600; }
+    .kv-diff { background: var(--warn-bg); color: var(--warn); }
 
     .chip-list { display: flex; flex-wrap: wrap; gap: 4px; max-width: 440px; white-space: normal; }
     .bot-chip {
@@ -583,8 +593,10 @@
         <option value="all">All VDA versions</option>
       </select>
       <input type="search" id="filter-search" placeholder="Search bot ID or IP..." style="min-width:190px;" />
-      <label class="chk-label"><input type="checkbox" id="filter-alerts" /> Only bots with alerts</label>
+      <label class="chk-label"><input type="checkbox" id="filter-vda-diff" /> Only VDA differs</label>
       <label class="chk-label"><input type="checkbox" id="filter-fw" /> Only FW differs</label>
+      <label class="chk-label"><input type="checkbox" id="filter-alerts" /> Only bots with alerts</label>
+      <span id="filter-fw-comp-pill" class="hidden"></span>
     </section>
 
     <!-- KPI Band -->
@@ -597,6 +609,7 @@
         <div class="card-head">
           <div class="subtabs">
             <button class="subtab active" data-tab="all">All bots <span id="tab-all-cnt" class="badge b-neu">0</span></button>
+            <button class="subtab" data-tab="fw-vda">FW &amp; VDA <span id="tab-fw-vda-cnt" class="badge b-neu">0</span></button>
             <button class="subtab" data-tab="map">Map</button>
             <button class="subtab" data-tab="alerts">Alerts <span id="tab-alert-cnt" class="badge b-neu">0</span></button>
           </div>
@@ -619,6 +632,9 @@
           </div>
         </div>
 
+        <!-- Tab: FW & VDA -->
+        <div id="tab-fw-vda" class="hidden" style="padding:12px;display:flex;flex-direction:column;gap:14px;"></div>
+
         <!-- Tab: Map -->
         <div id="tab-map" class="hidden" style="padding:12px;display:flex;flex-direction:column;gap:14px;"></div>
 
@@ -631,7 +647,6 @@
                   <th class="sticky-col">Bot</th>
                   <th>Type</th>
                   <th>IP</th>
-                  <th>Status</th>
                   <th>Severity</th>
                   <th>Reasons</th>
                 </tr>
@@ -642,14 +657,24 @@
         </div>
       </div>
 
-      <!-- Right: ONLY VDA versions bar graph -->
-      <aside class="card" id="vda-right-card">
-        <div class="card-head">
-          <div class="card-title">VDA versions</div>
-          <span class="badge b-neu" id="vda-scope-badge">All reachable</span>
-        </div>
-        <div class="chart-body" id="vda-right-chart"></div>
-      </aside>
+      <!-- Right: VDA versions + FW differing components -->
+      <div class="right-col">
+        <aside class="card" id="vda-right-card">
+          <div class="card-head">
+            <div class="card-title">VDA versions</div>
+            <span class="badge b-neu" id="vda-scope-badge">All reachable</span>
+          </div>
+          <div class="chart-body" id="vda-right-chart"></div>
+        </aside>
+
+        <aside class="card" id="fw-right-card">
+          <div class="card-head">
+            <div class="card-title">FW wrong components</div>
+            <span class="badge b-neu" id="fw-scope-badge">All reachable</span>
+          </div>
+          <div class="chart-body" id="fw-right-chart"></div>
+        </aside>
+      </div>
     </section>
 
     <!-- PAGE: Analysis -->
@@ -756,7 +781,8 @@
       data: null,
       page: "dashboard",
       tab: "all",
-      filters: { type: "all", vda: "all", search: "", onlyAlerts: false, onlyFw: false },
+      filters: { type: "all", vda: "all", search: "", onlyAlerts: false, onlyFw: false, onlyVda: false, fwComp: "" },
+      showAllFwComps: false,
       sort: { col: "id", dir: "asc" },
       visibleCols: null,
       tableRows: [],
@@ -771,7 +797,6 @@
       type: "Type",
       ip: "IP",
       vda_version: "VDA version",
-      bot_status: "Status",
       fw_differs: "FW components",
       bot_time_local: "Bot time",
       map_group: "Map group",
@@ -816,15 +841,24 @@
       el.textContent = text;
     }
 
-    function getFilteredSummaries() {
+    function getScopedBots() {
       if (!state.data) return [];
       const f = state.filters;
-      const q = f.search.trim().toLowerCase();
       return state.data.bots.filter((b) => {
         if (f.type !== "all" && b.type !== f.type) return false;
         if (f.vda !== "all" && b.vda_version !== f.vda) return false;
+        return true;
+      });
+    }
+
+    function getFilteredSummaries() {
+      const f = state.filters;
+      const q = f.search.trim().toLowerCase();
+      return getScopedBots().filter((b) => {
         if (f.onlyAlerts && b.alert_count === 0) return false;
         if (f.onlyFw && !(b.fw_diff_count > 0 || b.fw_status === "unreadable")) return false;
+        if (f.onlyVda && !b.vda_unusual) return false;
+        if (f.fwComp && !(b.fw_diff_components || []).includes(f.fwComp)) return false;
         if (q && !b.id.toLowerCase().includes(q) && !b.ip.toLowerCase().includes(q)) return false;
         return true;
       });
@@ -847,25 +881,70 @@
       else { sel.value = "all"; state.filters.vda = "all"; }
     }
 
+    function computeKpisFromBots(bots) {
+      const total = bots.length;
+      let htm = 0;
+      let vtm = 0;
+      let dead = 0;
+      let fwWrong = 0;
+      let fwUnreadable = 0;
+      let mapUnusual = 0;
+      let plcYes = 0;
+      let plcNo = 0;
+      for (const b of bots) {
+        if (b.type === "HTM") htm++;
+        else if (b.type === "VTM") vtm++;
+        if (b.is_dead) dead++;
+        if (b.fw_status === "differs") fwWrong++;
+        else if (b.fw_status === "unreadable") fwUnreadable++;
+        if (b.map_unusual) mapUnusual++;
+        if (b.plc_status === "yes") plcYes++;
+        else if (b.plc_status === "no") plcNo++;
+      }
+      return {
+        total,
+        reachable: total - dead,
+        htm,
+        vtm,
+        dead,
+        fw_wrong: fwWrong,
+        fw_unreadable: fwUnreadable,
+        fw_differs: fwWrong + fwUnreadable,
+        map_unusual: mapUnusual,
+        plc_yes: plcYes,
+        plc_no: plcNo,
+        plc_other: total - plcYes - plcNo,
+      };
+    }
+
     function renderKPIs() {
       const d = state.data;
       if (!d) return;
-      const k = d.kpis;
+      const k = computeKpisFromBots(getScopedBots());
+      const typ = state.filters.type;
+      const vda = state.filters.vda;
+      let botsSub = `<span>HTM: ${k.htm}</span><span>&middot;</span><span>VTM: ${k.vtm}</span>`;
+      if (typ === "HTM" || typ === "VTM") {
+        botsSub = `<span>reachable ${typ}</span>` + (vda !== "all" ? `<span>&middot;</span><span>VDA ${esc(vda)}</span>` : "");
+      } else if (vda !== "all") {
+        botsSub += `<span>&middot;</span><span>VDA ${esc(vda)}</span>`;
+      }
+
       document.getElementById("kpi-band").innerHTML = `
         <div class="kpi">
           <div class="kpi-label">Bots</div>
           <div class="kpi-val" style="color:var(--ok)">${k.reachable} <span style="font-size:13px;font-weight:500;color:var(--muted)">/ ${k.total}</span></div>
-          <div class="kpi-sub"><span>HTM: ${k.htm}</span><span>&middot;</span><span>VTM: ${k.vtm}</span></div>
+          <div class="kpi-sub">${botsSub}</div>
         </div>
         <div class="kpi">
           <div class="kpi-label">Dead</div>
           <div class="kpi-val" style="color:${k.dead ? "var(--crit)" : "var(--ok)"}">${k.dead}</div>
           <div class="kpi-sub">SSH failed</div>
         </div>
-        <div class="kpi">
+        <div class="kpi clickable ${state.filters.onlyFw ? "active-filter" : ""}" data-kpi-toggle="onlyFw" title="Click to filter bots with wrong/unreadable FW">
           <div class="kpi-label">FW differs</div>
           <div class="kpi-val" style="color:${k.fw_differs ? "var(--warn)" : "var(--ok)"}">${k.fw_differs}</div>
-          <div class="kpi-sub">differs or unreadable</div>
+          <div class="kpi-sub"><span>wrong: ${k.fw_wrong}</span><span>&middot;</span><span>unread: ${k.fw_unreadable}</span></div>
         </div>
         <div class="kpi">
           <div class="kpi-label">Map not the usual</div>
@@ -876,11 +955,6 @@
           <div class="kpi-label">PLC configured</div>
           <div class="kpi-val" style="color:var(--ok)">${k.plc_yes}</div>
           <div class="kpi-sub">${badge(`no: ${k.plc_no}`, k.plc_no ? "b-warn" : "b-ok")} ${badge(`other: ${k.plc_other}`, "b-unk")}</div>
-        </div>
-        <div class="kpi">
-          <div class="kpi-label">With alerts</div>
-          <div class="kpi-val" style="color:${k.critical ? "var(--crit)" : (k.with_alerts ? "var(--warn)" : "var(--ok)")}">${k.with_alerts}</div>
-          <div class="kpi-sub">${badge(`critical: ${k.critical}`, k.critical ? "b-crit" : "b-ok")}</div>
         </div>
       `;
     }
@@ -893,12 +967,13 @@
 
       const reach = d.bots.filter((b) => !b.is_dead && (typ === "all" || b.type === typ));
       const counts = new Map();
+      const anyWrong = new Set();
       for (const b of reach) {
         counts.set(b.vda_version, (counts.get(b.vda_version) || 0) + 1);
+        if (b.vda_unusual || b.vda_status !== "match") anyWrong.add(b.vda_version);
       }
       const items = Array.from(counts.entries()).sort((a, b) => b[1] - a[1]);
       const maxC = Math.max(1, ...items.map((x) => x[1]));
-      const modeVda = items.length ? items[0][0] : null;
 
       const box = document.getElementById("vda-right-chart");
       if (!items.length) {
@@ -907,7 +982,7 @@
       }
       box.innerHTML = items.map(([ver, cnt]) => {
         const pct = (cnt / maxC) * 100;
-        const cls = ver === modeVda ? "f-ok" : "f-warn";
+        const cls = anyWrong.has(ver) ? "f-warn" : "f-ok";
         const sel = state.filters.vda === ver ? " selected" : "";
         return `
           <div class="bar-row clickable${sel}" data-vda-bar="${esc(ver)}" title="Click to filter by ${esc(ver)}">
@@ -917,6 +992,50 @@
           </div>
         `;
       }).join("");
+    }
+
+    function renderFwRightChart() {
+      const d = state.data;
+      if (!d) return;
+      const typ = state.filters.type;
+      document.getElementById("fw-scope-badge").textContent = typ === "all" ? "All reachable" : `${typ} reachable`;
+
+      const reach = d.bots.filter((b) => !b.is_dead && (typ === "all" || b.type === typ));
+      const counts = new Map();
+      for (const b of reach) {
+        for (const comp of (b.fw_diff_components || [])) {
+          counts.set(comp, (counts.get(comp) || 0) + 1);
+        }
+      }
+      const items = Array.from(counts.entries()).sort((a, b) => b[1] - a[1]);
+      const maxC = Math.max(1, ...items.map((x) => x[1]));
+      const box = document.getElementById("fw-right-chart");
+      if (!items.length) {
+        box.innerHTML = `<div style="font-size:12px;color:var(--ok);font-weight:600;">All readable FW components match usual.</div>`;
+        return;
+      }
+      box.innerHTML = items.map(([comp, cnt]) => {
+        const pct = (cnt / maxC) * 100;
+        const sel = state.filters.fwComp === comp ? " selected" : "";
+        return `
+          <div class="bar-row clickable${sel}" data-fw-comp-bar="${esc(comp)}" title="Click to filter bots where ${esc(comp)} differs">
+            <div class="bar-label mono">${esc(comp)}</div>
+            <div class="bar-track"><div class="bar-fill f-warn" style="width:${pct}%"></div></div>
+            <div class="bar-val">${cnt}</div>
+          </div>
+        `;
+      }).join("");
+    }
+
+    function renderFwCompPill() {
+      const pill = document.getElementById("filter-fw-comp-pill");
+      if (!state.filters.fwComp) {
+        pill.className = "hidden";
+        pill.innerHTML = "";
+        return;
+      }
+      pill.className = "badge b-warn";
+      pill.innerHTML = `FW: ${esc(state.filters.fwComp)} <button type="button" id="clear-fw-comp" style="border:0;background:none;color:inherit;font-weight:700;cursor:pointer;margin-left:4px;">&times;</button>`;
     }
 
     async function loadTable() {
@@ -931,6 +1050,8 @@
         search: state.filters.search,
         only_alerts: state.filters.onlyAlerts ? "1" : "0",
         only_fw: state.filters.onlyFw ? "1" : "0",
+        only_vda: state.filters.onlyVda ? "1" : "0",
+        fw_comp: state.filters.fwComp || "",
         disk_thresh: String(state.diskThresh),
         ram_thresh: String(state.ramThresh),
       });
@@ -947,14 +1068,18 @@
 
     function formatCellHtml(col, val, meta) {
       if (col === "id") return `<strong class="mono">${esc(val)}</strong>`;
-      if (col === "bot_status") {
-        const cls = val === "dead_bot" || val === "error" ? "b-crit" : (val === "unknown" ? "b-unk" : "b-ok");
-        return badge(val, cls);
+      if (col === "vda_version") {
+        if (meta.vda_status === "match") return badge(val, "b-ok");
+        if (meta.vda_status === "differs") return badge(val, "b-warn", `Wrong VDA — usual for ${meta.type}: ${meta.usual_vda || "unknown"}`);
+        return badge(val || "unknown", "b-unk");
       }
       if (col === "fw_differs") {
         if (val === "n/a") return badge("n/a", "b-unk");
         if (val === "unreadable") return badge("unreadable", "b-warn");
-        if (meta.fw_diff_count > 0) return badge(val, "b-warn", meta.fw_diffs_tooltip);
+        if (meta.fw_diff_count > 0) {
+          const comps = (meta.fw_diff_components || []).join(", ");
+          return `${badge(val, "b-warn", meta.fw_diffs_tooltip)} <span class="mono" style="font-size:11px;color:var(--warn)" title="${esc(meta.fw_diffs_tooltip)}">${esc(comps)}</span>`;
+        }
         return badge("all match", "b-ok");
       }
       if (col === "plc_status") {
@@ -1010,6 +1135,116 @@
       syncTopScrollWidth();
     }
 
+    function renderFwVdaTab() {
+      const d = state.data;
+      if (!d || !d.fw_vda_report) return;
+      const types = state.filters.type === "all" ? ["HTM", "VTM"] : [state.filters.type];
+      const totalIssues = types.reduce((acc, typ) => {
+        const r = d.fw_vda_report[typ];
+        return acc + r.vda.wrong_count + r.fw.differs_count + r.fw.unreadable_count;
+      }, 0);
+      const cntBadge = document.getElementById("tab-fw-vda-cnt");
+      cntBadge.textContent = totalIssues ? `${totalIssues} issue${totalIssues === 1 ? "" : "s"}` : "all OK";
+      cntBadge.className = `badge ${totalIssues ? "b-warn" : "b-ok"}`;
+
+      const box = document.getElementById("tab-fw-vda");
+      const showAll = state.showAllFwComps;
+
+      box.innerHTML = `
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
+          <div class="muted">Per-type VDA &amp; FW baseline check (reachable bots). Click any bot chip to inspect full details.</div>
+          <label class="chk-label"><input type="checkbox" id="toggle-all-fw-comps" ${showAll ? "checked" : ""} /> Show matching FW components too</label>
+        </div>
+      ` + types.map((typ) => {
+        const rep = d.fw_vda_report[typ];
+        const v = rep.vda;
+        const f = rep.fw;
+
+        const vdaRows = v.versions.map((item) => `
+          <tr>
+            <td>${item.is_usual ? badge("Right (usual)", "b-ok") : badge("Wrong (differs)", "b-warn")}</td>
+            <td class="mono"><strong>${esc(item.version)}</strong></td>
+            <td class="mono"><strong>${item.count}</strong></td>
+            <td class="cell-wrap">${item.is_usual ? `<span class="muted">All ${item.count} matching ${typ} bots</span>` : `<div class="chip-list">${item.bots.map((b) => `<button class="bot-chip" data-bot-id="${esc(b.id)}">${esc(b.id)} (${esc(b.ip)})</button>`).join("")}</div>`}</td>
+          </tr>
+        `).join("");
+
+        const wrongBotsHtml = (f.differs_bots.length || f.unreadable_bots.length) ? `
+          <div style="padding:10px;border-bottom:1px solid var(--border);display:flex;flex-direction:column;gap:8px;">
+            ${f.differs_bots.length ? `
+              <div>
+                <div style="font-size:12px;font-weight:700;margin-bottom:5px;color:var(--warn);">Bots with wrong FW (${f.differs_bots.length}):</div>
+                <div style="display:flex;flex-direction:column;gap:5px;">
+                  ${f.differs_bots.map((b) => `
+                    <div style="display:flex;flex-wrap:wrap;align-items:center;gap:6px;font-size:12px;">
+                      <button class="bot-chip" data-bot-id="${esc(b.id)}">Bot ${esc(b.id)} (${esc(b.ip)})</button>
+                      <span class="chip-list">${b.fw_diffs.map((df) => badge(`${df.component}: ${df.value} (usual: ${df.usual})`, "b-warn")).join("")}</span>
+                    </div>
+                  `).join("")}
+                </div>
+              </div>
+            ` : ""}
+            ${f.unreadable_bots.length ? `
+              <div style="font-size:12px;">
+                <strong style="color:var(--warn);">FW unreadable (${f.unreadable_bots.length}):</strong>
+                ${f.unreadable_bots.map((b) => `<button class="bot-chip" data-bot-id="${esc(b.id)}">Bot ${esc(b.id)} (${esc(b.ip)})</button>`).join(" ")}
+              </div>
+            ` : ""}
+          </div>
+        ` : "";
+
+        const compsToShow = showAll ? f.components : f.components.filter((c) => c.has_diff);
+        const compRows = compsToShow.map((c) => {
+          const wrongVariants = c.variants.filter((vr) => !vr.is_usual);
+          const wrongHtml = wrongVariants.length
+            ? wrongVariants.map((vr) => `
+                <div style="margin-bottom:4px;">
+                  ${badge(`${vr.value} (${vr.count})`, "b-warn")}
+                  <span style="margin-left:4px;">${vr.bots.map((b) => `<button class="bot-chip" data-bot-id="${esc(b.id)}">${esc(b.id)}</button>`).join(" ")}</span>
+                </div>
+              `).join("")
+            : `<span class="muted">None</span>`;
+          return `
+            <tr>
+              <td class="mono"><strong>${esc(c.component)}</strong></td>
+              <td>${c.has_diff ? badge(`${c.wrong_count} wrong`, "b-warn") : badge("all match", "b-ok")}</td>
+              <td class="mono">${badge(c.usual, "b-ok")} <span class="muted">(${c.usual_count})</span></td>
+              <td class="cell-wrap">${wrongHtml}</td>
+            </tr>
+          `;
+        }).join("");
+
+        return `
+          <div class="kv-box">
+            <div class="kv-head" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;">
+              <span>${typ} — VDA check (usual: ${esc(v.usual || "none")})</span>
+              <span>${badge(`right: ${v.match_count}`, "b-ok")} ${badge(`wrong: ${v.wrong_count}`, v.wrong_count ? "b-warn" : "b-ok")}</span>
+            </div>
+            <div style="overflow-x:auto;">
+              <table>
+                <thead><tr><th>Check</th><th>VDA Version</th><th>Bots</th><th>Bot IDs</th></tr></thead>
+                <tbody>${vdaRows || `<tr><td colspan="4" class="empty">No reachable ${typ} bots.</td></tr>`}</tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="kv-box">
+            <div class="kv-head" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;">
+              <span>${typ} — Firmware versions (${f.components.length} components)</span>
+              <span>${badge(`all match: ${f.match_count}`, "b-ok")} ${badge(`differs: ${f.differs_count}`, f.differs_count ? "b-warn" : "b-ok")} ${f.unreadable_count ? badge(`unreadable: ${f.unreadable_count}`, "b-warn") : ""}</span>
+            </div>
+            ${wrongBotsHtml}
+            <div style="overflow-x:auto;">
+              <table>
+                <thead><tr><th>FW Component</th><th>Check</th><th>Right (Usual) Version</th><th>Wrong / Differing Versions &amp; Bots</th></tr></thead>
+                <tbody>${compRows || `<tr><td colspan="4" class="empty" style="color:var(--ok);font-weight:600;">All ${f.components.length} FW components match across all ${f.readable_count} readable ${typ} bots. Toggle "Show matching FW components too" above to view expected versions.</td></tr>`}</tbody>
+              </table>
+            </div>
+          </div>
+        `;
+      }).join("");
+    }
+
     function renderMapTab() {
       const d = state.data;
       if (!d) return;
@@ -1060,11 +1295,10 @@
       document.getElementById("tab-alert-cnt").textContent = String(bots.length);
       const tbody = document.getElementById("alerts-tbody");
       if (!bots.length) {
-        tbody.innerHTML = `<tr><td colspan="6" class="empty">No matching alerts.</td></tr>`;
+        tbody.innerHTML = `<tr><td colspan="5" class="empty">No matching alerts.</td></tr>`;
         return;
       }
       tbody.innerHTML = bots.map((b) => {
-        const stCls = b.is_dead || b.bot_status === "error" ? "b-crit" : "b-ok";
         const sevBadge = b.has_critical ? badge("critical", "b-crit") : badge("warning", "b-warn");
         const reasons = b.alerts.map((a) => badge(a.text, a.severity === "critical" ? "b-crit" : "b-warn")).join(" ");
         return `
@@ -1072,7 +1306,6 @@
             <td class="sticky-col mono"><strong>${esc(b.id)}</strong></td>
             <td>${esc(b.type)}</td>
             <td class="mono">${esc(b.ip)}</td>
-            <td>${badge(b.bot_status, stCls)}</td>
             <td>${sevBadge}</td>
             <td class="cell-wrap"><div class="chip-list">${reasons}</div></td>
           </tr>
@@ -1226,7 +1459,7 @@
         return;
       }
       if (!data.diffs.length) {
-        body.innerHTML = `<div class="empty">No differences detected across FW, VDA, map md5, PLC IP, speed, or alive/dead status.</div>`;
+        body.innerHTML = `<div class="empty">No differences detected across FW, VDA, map md5, PLC IP, speed, or reachability.</div>`;
         return;
       }
       body.innerHTML = `
@@ -1266,8 +1499,31 @@
         return;
       }
       const s = payload.summary;
+      const usualFw = payload.usual?.fw || {};
       document.getElementById("bot-drawer-title").textContent = `Bot ${s.id} (${s.type})`;
-      document.getElementById("bot-drawer-sub").textContent = `${s.ip} · status: ${s.bot_status}`;
+      document.getElementById("bot-drawer-sub").textContent = `${s.ip} · VDA: ${s.vda_version} · FW: ${s.fw_differs}`;
+
+      const vdaBadge = s.vda_status === "match"
+        ? badge(`${s.vda_version} (Right / usual)`, "b-ok")
+        : (s.vda_status === "differs"
+            ? badge(`${s.vda_version} (Wrong — usual: ${s.usual_vda || "unknown"})`, "b-warn")
+            : badge(s.vda_version, "b-unk"));
+
+      const fwBadge = s.fw_status === "match"
+        ? badge("All FW components match usual", "b-ok")
+        : (s.fw_status === "unreadable"
+            ? badge("FW unreadable", "b-warn")
+            : (s.fw_status === "n/a" ? badge("n/a (SSH failed)", "b-unk") : badge(`${s.fw_diff_count} FW component(s) differ`, "b-warn")));
+
+      const vdaFwHtml = `
+        <div class="kv-box">
+          <div class="kv-head">VDA &amp; FW check</div>
+          <div class="kv-grid">
+            <div class="kv-k">VDA version</div><div class="kv-v">${vdaBadge}</div>
+            <div class="kv-k">Firmware</div><div class="kv-v">${fwBadge}</div>
+          </div>
+        </div>
+      `;
 
       const alertsHtml = `
         <div class="kv-box">
@@ -1282,7 +1538,7 @@
         <div class="kv-box">
           <div class="kv-head">FW component differences (${s.fw_diffs.length})</div>
           <div class="kv-grid">
-            ${s.fw_diffs.map((df) => `<div class="kv-k mono">${esc(df.component)}</div><div class="kv-v mono">${esc(df.value)} <span style="color:var(--muted)">(usual: ${esc(df.usual)})</span></div>`).join("")}
+            ${s.fw_diffs.map((df) => `<div class="kv-k kv-diff mono">${esc(df.component)}</div><div class="kv-v kv-diff mono">${esc(df.value)} <span style="color:var(--muted)">(usual: ${esc(df.usual)})</span></div>`).join("")}
           </div>
         </div>
       ` : "";
@@ -1291,12 +1547,24 @@
         <details class="kv-box" ${["Identity", "Time", "Map", "PLC", "System"].includes(grp) ? "open" : ""}>
           <summary class="kv-head" style="cursor:pointer;">${esc(grp)} (${fields.length})</summary>
           <div class="kv-grid">
-            ${fields.map((f) => `<div class="kv-k mono">${esc(f.name)}</div><div class="kv-v mono">${esc(f.value)}</div>`).join("")}
+            ${fields.map((f) => {
+              let diffNote = "";
+              let diffCls = "";
+              if (grp === "Firmware versions" && f.name.startsWith("fw.PTS.basic_info.versions.")) {
+                const comp = f.name.slice("fw.PTS.basic_info.versions.".length);
+                const u = usualFw[comp];
+                if (u && f.value !== u) {
+                  diffCls = " kv-diff";
+                  diffNote = ` <span style="color:var(--muted)">(usual: ${esc(u)})</span>`;
+                }
+              }
+              return `<div class="kv-k${diffCls} mono">${esc(f.name)}</div><div class="kv-v${diffCls} mono">${esc(f.value)}${diffNote}</div>`;
+            }).join("")}
           </div>
         </details>
       `).join("");
 
-      document.getElementById("bot-drawer-body").innerHTML = alertsHtml + fwDiffsHtml + groupsHtml;
+      document.getElementById("bot-drawer-body").innerHTML = vdaFwHtml + alertsHtml + fwDiffsHtml + groupsHtml;
     }
 
     async function openSettingsDrawer() {
@@ -1458,7 +1726,10 @@
 
     function refreshViews() {
       renderKPIs();
+      renderFwCompPill();
       renderVdaRightChart();
+      renderFwRightChart();
+      renderFwVdaTab();
       renderMapTab();
       renderAlertsTab();
       renderAnalysisPage();
@@ -1485,7 +1756,8 @@
         if (!state.visibleCols) {
           try {
             const saved = JSON.parse(localStorage.getItem(LS_COLS_KEY) || "null");
-            state.visibleCols = Array.isArray(saved) && saved.length ? saved : [...data.config.default_columns];
+            const cleaned = Array.isArray(saved) ? saved.filter((c) => c !== "bot_status") : [];
+            state.visibleCols = cleaned.length ? cleaned : [...data.config.default_columns];
           } catch {
             state.visibleCols = [...data.config.default_columns];
           }
@@ -1526,7 +1798,7 @@
       btn.addEventListener("click", () => {
         state.tab = btn.dataset.tab;
         document.querySelectorAll(".subtab[data-tab]").forEach((b) => b.classList.toggle("active", b === btn));
-        ["all", "map", "alerts"].forEach((t) => {
+        ["all", "fw-vda", "map", "alerts"].forEach((t) => {
           document.getElementById(`tab-${t}`).classList.toggle("hidden", t !== state.tab);
         });
         document.getElementById("all-bots-actions").classList.toggle("hidden", state.tab !== "all");
@@ -1553,14 +1825,23 @@
       renderAnalysisPage();
       loadTable();
     });
+    document.getElementById("filter-vda-diff").addEventListener("change", (e) => {
+      state.filters.onlyVda = e.target.checked;
+      renderKPIs();
+      renderAlertsTab();
+      renderAnalysisPage();
+      loadTable();
+    });
     document.getElementById("filter-alerts").addEventListener("change", (e) => {
       state.filters.onlyAlerts = e.target.checked;
+      renderKPIs();
       renderAlertsTab();
       renderAnalysisPage();
       loadTable();
     });
     document.getElementById("filter-fw").addEventListener("change", (e) => {
       state.filters.onlyFw = e.target.checked;
+      renderKPIs();
       renderAlertsTab();
       renderAnalysisPage();
       loadTable();
@@ -1568,12 +1849,40 @@
 
     // Global delegated clicks
     document.addEventListener("click", (e) => {
+      if (e.target.id === "clear-fw-comp") {
+        state.filters.fwComp = "";
+        refreshViews();
+        return;
+      }
+
+      const kpiToggle = e.target.closest("[data-kpi-toggle]");
+      if (kpiToggle) {
+        const key = kpiToggle.dataset.kpiToggle;
+        state.filters[key] = !state.filters[key];
+        document.getElementById("filter-vda-diff").checked = state.filters.onlyVda;
+        document.getElementById("filter-fw").checked = state.filters.onlyFw;
+        document.getElementById("filter-alerts").checked = state.filters.onlyAlerts;
+        renderKPIs();
+        renderAlertsTab();
+        renderAnalysisPage();
+        loadTable();
+        return;
+      }
+
       const sortTh = e.target.closest("th[data-sort-col]");
       if (sortTh) {
         const col = sortTh.dataset.sortCol;
         if (state.sort.col === col) state.sort.dir = state.sort.dir === "asc" ? "desc" : "asc";
         else state.sort = { col, dir: "asc" };
         loadTable();
+        return;
+      }
+
+      const fwBar = e.target.closest("[data-fw-comp-bar]");
+      if (fwBar) {
+        const comp = fwBar.dataset.fwCompBar;
+        state.filters.fwComp = state.filters.fwComp === comp ? "" : comp;
+        refreshViews();
         return;
       }
 
@@ -1611,6 +1920,11 @@
     });
 
     document.addEventListener("change", (e) => {
+      if (e.target.id === "toggle-all-fw-comps") {
+        state.showAllFwComps = e.target.checked;
+        renderFwVdaTab();
+        return;
+      }
       const colChk = e.target.closest(".col-chk");
       if (colChk) {
         const name = colChk.dataset.colName;

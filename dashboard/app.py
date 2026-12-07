@@ -40,7 +40,6 @@ DEFAULT_VISIBLE_COLUMNS = [
     "type",
     "ip",
     "vda_version",
-    "bot_status",
     "fw_differs",
     "bot_time_local",
     "map_group",
@@ -64,7 +63,7 @@ COMPUTED_COLUMN_META = [
 COMPUTED_COLUMN_NAMES = {c["name"] for c in COMPUTED_COLUMN_META}
 
 IDENTITY_COLS = {
-    "id", "ip", "bot_status", "api_version", "vda_version", "collected_at",
+    "id", "ip", "api_version", "vda_version", "collected_at",
     "vv_description", "speed_config_dir", "speed_config_error",
     "firmware_configs_error", "camera_configs_raw",
 }
@@ -389,8 +388,9 @@ def _build_parsed_dataset(
         bot_id = get_raw(raw, "id") or f"row-{r_i + 1}"
         api_version = get_raw(raw, "api_version") or "unknown"
         bot_type = "HTM" if api_version.upper().startswith("HTM") else "VTM"
-        bot_status = get_raw(raw, "bot_status") or "unknown"
-        is_dead = bot_status == "dead_bot"
+        raw_bot_status = get_raw(raw, "bot_status")
+        vda_version = get_raw(raw, "vda_version") or "unknown"
+        is_dead = raw_bot_status == "dead_bot" or vda_version == "dead_bot"
 
         plc_raw_cfg = get_raw(raw, "plc_configured")
         plc_ip = get_raw(raw, "plc_ab_master_ip")
@@ -418,8 +418,7 @@ def _build_parsed_dataset(
             "type": bot_type,
             "ip": get_raw(raw, "ip") or "unknown",
             "api_version": api_version,
-            "vda_version": get_raw(raw, "vda_version") or "unknown",
-            "bot_status": bot_status,
+            "vda_version": vda_version,
             "is_dead": is_dead,
             "collected_at": get_raw(raw, "collected_at") or "unknown",
             "bot_time_local": get_raw(raw, "bot_time_local") or "unknown",
@@ -457,23 +456,35 @@ def _build_parsed_dataset(
         spds = Counter(b["forward_top_speed"] for b in reach if b["forward_top_speed"] is not None)
         usual_speed[typ] = spds.most_common(1)[0][0] if spds else None
 
-        # FW usual: most common among reachable bots of type, ONLY when >= half have a value
-        if reach:
-            half_n = len(reach) / 2.0
+        # FW usual: most common value among readable bots of type (when at least one bot has the component)
+        readable = [b for b in reach if not (b["fw_error"] and b["fw_error"] != "dead_bot")]
+        if readable:
             for fw_col in fw_cols:
                 vals = Counter(
-                    get_raw(b["raw_row"], fw_col)
-                    for b in reach
-                    if get_raw(b["raw_row"], fw_col) not in ("", "unknown", "dead_bot")
+                    get_raw(b["raw_row"], fw_col) or ""
+                    for b in readable
                 )
-                total_with_val = sum(vals.values())
-                if vals and total_with_val >= half_n:
+                if any(v != "" for v in vals):
                     usual_fw[typ][fw_col] = vals.most_common(1)[0][0]
 
-    # Second pass: compute FW diff details per bot
+    # Second pass: compute VDA and FW diff details per bot
     fw_component_diff_counts: Counter[str] = Counter()
     for b in prelim_bots:
         typ = b["type"]
+        u_vda = usual_vda.get(typ)
+        if b["is_dead"]:
+            b["vda_status"] = "n/a"
+            b["vda_unusual"] = False
+        elif b["vda_version"] in ("unknown", "dead_bot"):
+            b["vda_status"] = "unknown"
+            b["vda_unusual"] = False
+        elif u_vda and b["vda_version"] != u_vda:
+            b["vda_status"] = "differs"
+            b["vda_unusual"] = True
+        else:
+            b["vda_status"] = "match"
+            b["vda_unusual"] = False
+
         if b["is_dead"]:
             b["fw_status"] = "n/a"
             b["fw_diff_count"] = 0
@@ -493,7 +504,7 @@ def _build_parsed_dataset(
                     diffs.append({
                         "component": short_name,
                         "value": actual_val or "missing",
-                        "usual": usual_val,
+                        "usual": usual_val or "absent (not installed)",
                     })
                     fw_component_diff_counts[short_name] += 1
             b["fw_diffs"] = diffs
@@ -521,7 +532,7 @@ def _build_parsed_dataset(
         seen_catalog_names.add(cm["name"])
 
     for idx, col_name in enumerate(headers):
-        if not col_name or col_name in seen_catalog_names:
+        if not col_name or col_name == "bot_status" or col_name in seen_catalog_names:
             continue
         seen_catalog_names.add(col_name)
         columns_catalog.append({
@@ -570,9 +581,6 @@ def evaluate_bot_alerts(bot: dict, baselines: dict, disk_thresh: float, ram_thre
     if bot["is_dead"]:
         alerts.append({"code": "dead_bot", "severity": "critical", "text": "dead_bot (SSH failed)"})
         return alerts
-
-    if bot["bot_status"] == "error":
-        alerts.append({"code": "bot_error", "severity": "critical", "text": "bot_status = error"})
 
     if bot["disk_use"] is not None and bot["disk_use"] > disk_thresh:
         sev = "critical" if bot["disk_use"] >= CONFIG["CRITICAL_DISK_PCT"] else "warning"
@@ -723,11 +731,14 @@ def _bot_summary_dict(bot: dict, alerts: list[dict], baselines: dict) -> dict:
         "type": typ,
         "ip": bot["ip"],
         "vda_version": bot["vda_version"],
-        "bot_status": bot["bot_status"],
+        "vda_status": bot["vda_status"],
+        "vda_unusual": bot["vda_unusual"],
+        "usual_vda": baselines["usual_vda"].get(typ),
         "is_dead": bot["is_dead"],
         "fw_status": bot["fw_status"],
         "fw_diff_count": bot["fw_diff_count"],
         "fw_differs": bot["fw_differs"],
+        "fw_diff_components": [d["component"] for d in bot["fw_diffs"]],
         "fw_diffs": bot["fw_diffs"],
         "bot_time_local": bot["bot_time_local"],
         "map_status": bot["map_status"],
@@ -753,6 +764,8 @@ def _filter_bots(summaries: list[dict]) -> list[dict]:
     search = request.args.get("search", "").strip().lower()
     only_alerts = request.args.get("only_alerts", "0") in ("1", "true", "yes")
     only_fw = request.args.get("only_fw", "0") in ("1", "true", "yes")
+    only_vda = request.args.get("only_vda", "0") in ("1", "true", "yes")
+    fw_comp = request.args.get("fw_comp", "").strip()
 
     out = []
     for b in summaries:
@@ -763,6 +776,10 @@ def _filter_bots(summaries: list[dict]) -> list[dict]:
         if only_alerts and b["alert_count"] == 0:
             continue
         if only_fw and not (b["fw_diff_count"] > 0 or b["fw_status"] == "unreadable"):
+            continue
+        if only_vda and not b["vda_unusual"]:
+            continue
+        if fw_comp and fw_comp not in b["fw_diff_components"]:
             continue
         if search:
             if search not in b["id"].lower() and search not in b["ip"].lower():
@@ -790,6 +807,57 @@ def index():
     return render_template("index.html")
 
 
+def _compute_kpis(bots: list[dict]) -> dict:
+    """Compute the 5 KPI card counts for a given (possibly filtered) list of bot summaries."""
+    total = len(bots)
+    htm_count = sum(1 for b in bots if b["type"] == "HTM")
+    vtm_count = sum(1 for b in bots if b["type"] == "VTM")
+    dead_count = sum(1 for b in bots if b["is_dead"])
+    reachable_count = total - dead_count
+    fw_wrong_bots = sum(1 for b in bots if b["fw_status"] == "differs")
+    fw_unreadable_bots = sum(1 for b in bots if b["fw_status"] == "unreadable")
+    fw_diff_bots = fw_wrong_bots + fw_unreadable_bots
+    map_unusual_bots = sum(1 for b in bots if b["map_unusual"])
+    plc_yes = sum(1 for b in bots if b["plc_status"] == "yes")
+    plc_no = sum(1 for b in bots if b["plc_status"] == "no")
+    plc_other = total - plc_yes - plc_no
+    return {
+        "total": total,
+        "reachable": reachable_count,
+        "htm": htm_count,
+        "vtm": vtm_count,
+        "dead": dead_count,
+        "fw_differs": fw_diff_bots,
+        "fw_wrong": fw_wrong_bots,
+        "fw_unreadable": fw_unreadable_bots,
+        "map_unusual": map_unusual_bots,
+        "plc_yes": plc_yes,
+        "plc_no": plc_no,
+        "plc_other": plc_other,
+    }
+
+
+@app.route("/api/kpis")
+def api_kpis():
+    """Return KPI card counts filtered by type and vda query parameters."""
+    try:
+        ds = get_dataset()
+        disk_t, ram_t = _parse_thresholds()
+        baselines = ds["baselines"]
+        summaries = [
+            _bot_summary_dict(b, evaluate_bot_alerts(b, baselines, disk_t, ram_t), baselines)
+            for b in ds["bots"]
+        ]
+        filtered = _filter_bots(summaries)
+        return jsonify({
+            "type": request.args.get("type", "all").upper() if request.args.get("type", "all").upper() in ("HTM", "VTM") else "all",
+            "vda": request.args.get("vda", "all"),
+            "kpis": _compute_kpis(filtered),
+        })
+    except Exception as exc:
+        return jsonify({"error": str(exc)}), 500
+
+
 @app.route("/api/bots")
 def api_bots():
     """Return summary rows, KPIs, baselines, map groups, and analysis chart datasets."""
@@ -803,19 +871,7 @@ def api_bots():
             alerts = evaluate_bot_alerts(b, baselines, disk_t, ram_t)
             summaries.append(_bot_summary_dict(b, alerts, baselines))
 
-        # Global KPIs
-        total = len(summaries)
-        htm_count = sum(1 for b in summaries if b["type"] == "HTM")
-        vtm_count = sum(1 for b in summaries if b["type"] == "VTM")
-        dead_count = sum(1 for b in summaries if b["is_dead"])
-        reachable_count = total - dead_count
-        fw_diff_bots = sum(1 for b in summaries if b["fw_diff_count"] > 0 or b["fw_status"] == "unreadable")
-        map_unusual_bots = sum(1 for b in summaries if b["map_unusual"])
-        plc_yes = sum(1 for b in summaries if b["plc_status"] == "yes")
-        plc_no = sum(1 for b in summaries if b["plc_status"] == "no")
-        plc_other = total - plc_yes - plc_no
-        with_alerts = sum(1 for b in summaries if b["alert_count"] > 0)
-        critical_bots = sum(1 for b in summaries if b["has_critical"])
+        kpis = _compute_kpis(_filter_bots(summaries))
 
         # Map tab aggregation per type
         map_tables = {}
@@ -881,6 +937,92 @@ def api_bots():
                 ],
             }
 
+        # FW & VDA per-type health breakdown
+        fw_vda_report = {}
+        for typ in ("HTM", "VTM"):
+            typ_bots = [b for b in ds["bots"] if b["type"] == typ]
+            typ_reach = [b for b in typ_bots if not b["is_dead"]]
+            u_vda = baselines["usual_vda"].get(typ)
+
+            vda_groups: dict[str, list[dict]] = {}
+            for b in typ_reach:
+                vda_groups.setdefault(b["vda_version"], []).append(b)
+            vda_versions_out = []
+            for ver, grp in sorted(vda_groups.items(), key=lambda kv: (kv[0] != u_vda, -len(kv[1]), kv[0])):
+                is_usual_vda = ver == u_vda
+                vda_versions_out.append({
+                    "version": ver,
+                    "count": len(grp),
+                    "is_usual": is_usual_vda,
+                    "bots": [] if is_usual_vda else [{"id": x["id"], "ip": x["ip"]} for x in grp],
+                })
+            vda_match_cnt = sum(1 for b in typ_reach if not b["vda_unusual"] and b["vda_version"] not in ("unknown", "dead_bot"))
+            vda_wrong_cnt = sum(1 for b in typ_reach if b["vda_unusual"])
+
+            readable_bots = [b for b in typ_reach if b["fw_status"] != "unreadable"]
+            unreadable_bots = [
+                {"id": b["id"], "ip": b["ip"], "vda_version": b["vda_version"], "fw_error": b["fw_error"]}
+                for b in typ_reach if b["fw_status"] == "unreadable"
+            ]
+            differs_bots = [
+                {
+                    "id": b["id"],
+                    "ip": b["ip"],
+                    "vda_version": b["vda_version"],
+                    "fw_diff_count": b["fw_diff_count"],
+                    "fw_diffs": b["fw_diffs"],
+                }
+                for b in readable_bots if b["fw_status"] == "differs"
+            ]
+
+            comp_rows = []
+            for fw_col, usual_val in baselines["usual_fw"].get(typ, {}).items():
+                short_name = fw_col[len(FW_VERSIONS_PREFIX):]
+                idx = ds["header_idx"][fw_col]
+                variants_map: dict[str, list[dict]] = {}
+                for b in readable_bots:
+                    val = b["raw_row"].get(idx, "")
+                    variants_map.setdefault(val, []).append(b)
+                usual_cnt = len(variants_map.get(usual_val, []))
+                wrong_cnt = len(readable_bots) - usual_cnt
+                variants_out = []
+                for val, grp in sorted(variants_map.items(), key=lambda kv: (kv[0] != usual_val, -len(kv[1]), kv[0])):
+                    is_u = val == usual_val
+                    variants_out.append({
+                        "value": val or "absent (not installed)",
+                        "count": len(grp),
+                        "is_usual": is_u,
+                        "bots": [] if is_u else [{"id": x["id"], "ip": x["ip"]} for x in grp],
+                    })
+                comp_rows.append({
+                    "component": short_name,
+                    "usual": usual_val or "absent (not installed)",
+                    "usual_count": usual_cnt,
+                    "wrong_count": wrong_cnt,
+                    "has_diff": wrong_cnt > 0,
+                    "variants": variants_out,
+                })
+            comp_rows.sort(key=lambda c: (not c["has_diff"], -c["wrong_count"], c["component"]))
+
+            fw_vda_report[typ] = {
+                "vda": {
+                    "usual": u_vda,
+                    "reachable_count": len(typ_reach),
+                    "match_count": vda_match_cnt,
+                    "wrong_count": vda_wrong_cnt,
+                    "versions": vda_versions_out,
+                },
+                "fw": {
+                    "readable_count": len(readable_bots),
+                    "match_count": len(readable_bots) - len(differs_bots),
+                    "differs_count": len(differs_bots),
+                    "unreadable_count": len(unreadable_bots),
+                    "differs_bots": differs_bots,
+                    "unreadable_bots": unreadable_bots,
+                    "components": comp_rows,
+                },
+            }
+
         top_disks = [
             {"id": b["id"], "ip": b["ip"], "type": b["type"], "value": b["disk_use"]}
             for b in sorted(
@@ -914,22 +1056,10 @@ def api_bots():
                     for k, v in baselines["fw_component_diff_counts"].items()
                 ],
             },
-            "kpis": {
-                "total": total,
-                "reachable": reachable_count,
-                "htm": htm_count,
-                "vtm": vtm_count,
-                "dead": dead_count,
-                "fw_differs": fw_diff_bots,
-                "map_unusual": map_unusual_bots,
-                "plc_yes": plc_yes,
-                "plc_no": plc_no,
-                "plc_other": plc_other,
-                "with_alerts": with_alerts,
-                "critical": critical_bots,
-            },
+            "kpis": kpis,
             "bots": summaries,
             "map_tables": map_tables,
+            "fw_vda_report": fw_vda_report,
             "analysis": {
                 "speed_dist": speed_dist,
                 "top_disks": top_disks,
@@ -1004,8 +1134,12 @@ def api_table():
                 "is_dead": summary["is_dead"],
                 "has_critical": summary["has_critical"],
                 "alert_count": summary["alert_count"],
+                "vda_status": summary["vda_status"],
+                "vda_unusual": summary["vda_unusual"],
+                "usual_vda": summary["usual_vda"],
                 "fw_status": summary["fw_status"],
                 "fw_diff_count": summary["fw_diff_count"],
+                "fw_diff_components": summary["fw_diff_components"],
                 "fw_diffs_tooltip": ", ".join(f"{d['component']}: {d['value']} (usual {d['usual']})" for d in summary["fw_diffs"]),
                 "map_unusual": summary["map_unusual"],
             }
@@ -1048,7 +1182,7 @@ def api_bot_detail(bot_id: str):
 
         grouped: dict[str, list[dict[str, str]]] = {}
         for idx, col_name in enumerate(ds["headers"]):
-            if not col_name:
+            if not col_name or col_name == "bot_status":
                 continue
             val = bot["raw_row"].get(idx, "")
             if val == "":
@@ -1063,6 +1197,10 @@ def api_bot_detail(bot_id: str):
                 "map_md5": baselines["usual_map_md5"].get(bot["type"]),
                 "speed": baselines["usual_speed"].get(bot["type"]),
                 "plc_ip": CONFIG["EXPECTED_PLC_IP"],
+                "fw": {
+                    k[len(FW_VERSIONS_PREFIX):]: (v or "absent (not installed)")
+                    for k, v in baselines["usual_fw"].get(bot["type"], {}).items()
+                },
             },
             "grouped_fields": grouped,
         })
@@ -1178,11 +1316,11 @@ def api_compare():
             elif bb and not ba:
                 changes.append({"field": "presence", "from": "missing", "to": "added"})
             elif ba and bb:
-                # Alive / dead
-                st_a = "dead" if ba["is_dead"] else "alive"
-                st_b = "dead" if bb["is_dead"] else "alive"
-                if st_a != st_b or ba["bot_status"] != bb["bot_status"]:
-                    changes.append({"field": "alive/dead", "from": ba["bot_status"], "to": bb["bot_status"]})
+                # Reachability (SSH dead_bot vs reachable)
+                st_a = "dead_bot" if ba["is_dead"] else "reachable"
+                st_b = "dead_bot" if bb["is_dead"] else "reachable"
+                if st_a != st_b:
+                    changes.append({"field": "reachability", "from": st_a, "to": st_b})
 
                 # VDA, map md5, PLC IP, speed
                 if ba["vda_version"] != bb["vda_version"]:
