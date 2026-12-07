@@ -10,6 +10,7 @@ import { useApi, sendJson, fmtDate } from '@/lib/useApi';
 
 export default function ImportPage() {
   const settings = useApi('/api/settings');
+  const imports = useApi('/api/imports');
   const latest = useApi('/api/imports/latest');
   const fileRef = useRef(null);
   const [progress, setProgress] = useState(null);
@@ -17,6 +18,7 @@ export default function ImportPage() {
   const [err, setErr] = useState('');
   const [note, setNote] = useState('');
   const [saving, setSaving] = useState(false);
+  const [deletingId, setDeletingId] = useState(null);
   const [saved, setSaved] = useState(null);
   const [over, setOver] = useState(false);
 
@@ -51,7 +53,9 @@ export default function ImportPage() {
       if (parsed.columnNames && parsed.columnNames.length) {
         await sendJson('/api/settings', 'PUT', { excelColumns: parsed.columnNames }).catch(() => {});
       }
-      setSaved(res); setParsed(null); setNote(''); latest.reload();
+      setSaved(res); setParsed(null); setNote('');
+      latest.reload();
+      imports.reload();
     } catch (e) {
       setErr('Could not save: ' + e.message);
     } finally {
@@ -59,7 +63,24 @@ export default function ImportPage() {
     }
   }
 
+  async function removeImport(id, fileName) {
+    if (!window.confirm(`Delete import #${id} (${fileName}) and all its bot snapshots?`)) return;
+    setDeletingId(id);
+    setErr('');
+    try {
+      await sendJson('/api/imports/' + id, 'DELETE');
+      imports.reload();
+      latest.reload();
+    } catch (e) {
+      setErr('Could not delete: ' + e.message);
+    } finally {
+      setDeletingId(null);
+    }
+  }
+
   const c = model ? model.counts : null;
+  const list = imports.data || [];
+
   return (
     <>
       <header>
@@ -74,7 +95,7 @@ export default function ImportPage() {
         onDrop={(e) => { e.preventDefault(); setOver(false); pick(e.dataTransfer.files[0]); }}
       >
         <div>
-          <b>Drop bot_details.xlsx here</b>
+          <b>Drop bot_details_fetch.xlsx here</b>
           <p className="muted">or a .csv with the same column names. A 24 MB file takes a few seconds.</p>
           {settings.data && settings.data.extraColumns.length ? <p className="muted">Also reading {settings.data.extraColumns.length} extra column(s) from Settings.</p> : null}
         </div>
@@ -83,7 +104,7 @@ export default function ImportPage() {
         {progress !== null ? <div className="bar" style={{ display: 'block' }}><i style={{ width: Math.round(progress * 100) + '%' }} /></div> : null}
       </div>
 
-      <Msg kind="err">{err || settings.error}</Msg>
+      <Msg kind="err">{err || settings.error || imports.error}</Msg>
       {saved ? (
         <Msg kind="ok">
           Saved as import #{saved.id}.{' '}
@@ -121,6 +142,53 @@ export default function ImportPage() {
           </section>
         </>
       ) : null}
+
+      <section className="sec v2-card" style={{ padding: 14 }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+          <h2>Saved imports ({list.length})</h2>
+          <span className="muted" style={{ fontSize: 12 }}>Last 30 imports are kept automatically.</span>
+        </div>
+        {list.length === 0 ? (
+          <p className="muted">No saved imports yet.</p>
+        ) : (
+          <div className="tablewrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>#</th>
+                  <th>File</th>
+                  <th>Imported</th>
+                  <th>Bots</th>
+                  <th>Note</th>
+                  <th>Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {list.map((i) => (
+                  <tr key={i.id}>
+                    <td className="bold">{i.id}</td>
+                    <td className="mono">{i.fileName}</td>
+                    <td>{fmtDate(i.createdAt)}</td>
+                    <td>{i.botCount}</td>
+                    <td>{i.note || '—'}</td>
+                    <td style={{ display: 'flex', gap: 8 }}>
+                      <Link className="btn small" href={'/?import=' + i.id}>Open</Link>
+                      <button
+                        type="button"
+                        className="small danger"
+                        disabled={deletingId === i.id}
+                        onClick={() => removeImport(i.id, i.fileName)}
+                      >
+                        {deletingId === i.id ? 'Deleting…' : 'Delete'}
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
     </>
   );
 }

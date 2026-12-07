@@ -361,10 +361,9 @@ export default function Settings() {
         </div>
 
         {/* Core fields for active type (HTM or VTM) */}
-        <div className="grid2">
-          <div className="kv-box">
-            <div className="kv-head">{editTab} — Version, Speed, Time, PLC, Map &amp; Thresholds</div>
-            <div className="kv-grid">
+        <div className="kv-box">
+          <div className="kv-head">{editTab} — Version, Speed, Time, PLC, Map &amp; Thresholds</div>
+          <div className="kv-grid">
               <div className="kv-k">
                 <div>VDA version</div>
                 <div className="mono muted" style={{ fontSize: 10.5, fontWeight: 400 }}>vda_version</div>
@@ -500,13 +499,19 @@ export default function Settings() {
                   />%
                 </label>
               </div>
-            </div>
           </div>
+        </div>
 
-          {/* Extra Speed columns */}
-          <div className="kv-box">
-            <div className="kv-head" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <span>{editTab} — Extra speed columns ({activeCfg.speed.extras.length})</span>
+        {/* Collapsible Extra Speed columns */}
+        <details className="kv-box" open={activeCfg.speed.extras.length > 0}>
+          <summary className="kv-head" style={{ cursor: 'pointer', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <span>{editTab} — Extra speed checks ({activeCfg.speed.extras.length})</span>
+          </summary>
+          <div style={{ padding: 10, display: 'flex', flexDirection: 'column', gap: 8 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+              <span className="muted" style={{ fontSize: 12 }}>
+                Optional extra speed columns (also add them under Extra Excel columns below before importing).
+              </span>
               <button
                 type="button"
                 className="small"
@@ -518,65 +523,60 @@ export default function Settings() {
                 + Add speed check
               </button>
             </div>
-            <div style={{ padding: 10, display: 'flex', flexDirection: 'column', gap: 8 }}>
-              <div className="muted" style={{ fontSize: 12 }}>
-                Add extra speed columns (make sure they are also selected under Extra columns below for future imports).
+            {activeCfg.speed.extras.length === 0 ? (
+              <div className="muted" style={{ fontSize: 12 }}>No extra speed columns configured for {editTab}.</div>
+            ) : activeCfg.speed.extras.map((ex, idx) => (
+              <div key={idx} style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center', borderBottom: '1px solid var(--line)', paddingBottom: 6 }}>
+                <input
+                  type="text"
+                  value={ex.column}
+                  onChange={(e) => setActiveCfg((p) => {
+                    const next = [...p.speed.extras];
+                    next[idx] = { ...next[idx], column: e.target.value };
+                    return { ...p, speed: { ...p.speed, extras: next } };
+                  })}
+                  placeholder="Column e.g. fw.hardware.basic.max_speed"
+                  style={{ flex: 2, minWidth: 180 }}
+                />
+                <input
+                  type="text"
+                  value={ex.expected}
+                  onChange={(e) => setActiveCfg((p) => {
+                    const next = [...p.speed.extras];
+                    next[idx] = { ...next[idx], expected: e.target.value };
+                    return { ...p, speed: { ...p.speed, extras: next } };
+                  })}
+                  placeholder="Expected"
+                  style={{ width: 90, minWidth: 80 }}
+                />
+                <input
+                  type="number"
+                  step="0.05"
+                  min="0"
+                  value={ex.tolerance}
+                  onChange={(e) => setActiveCfg((p) => {
+                    const next = [...p.speed.extras];
+                    next[idx] = { ...next[idx], tolerance: Number(e.target.value) || 0 };
+                    return { ...p, speed: { ...p.speed, extras: next } };
+                  })}
+                  placeholder="± tol"
+                  style={{ width: 70 }}
+                  title="Tolerance"
+                />
+                <button
+                  type="button"
+                  className="small danger"
+                  onClick={() => setActiveCfg((p) => ({
+                    ...p,
+                    speed: { ...p.speed, extras: p.speed.extras.filter((_, i) => i !== idx) },
+                  }))}
+                >
+                  Remove
+                </button>
               </div>
-              {activeCfg.speed.extras.length === 0 ? (
-                <div className="muted" style={{ fontSize: 12 }}>No extra speed columns configured for {editTab}.</div>
-              ) : activeCfg.speed.extras.map((ex, idx) => (
-                <div key={idx} style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center', borderBottom: '1px solid var(--line)', paddingBottom: 6 }}>
-                  <input
-                    type="text"
-                    value={ex.column}
-                    onChange={(e) => setActiveCfg((p) => {
-                      const next = [...p.speed.extras];
-                      next[idx] = { ...next[idx], column: e.target.value };
-                      return { ...p, speed: { ...p.speed, extras: next } };
-                    })}
-                    placeholder="Column e.g. fw.hardware.basic.max_speed"
-                    style={{ flex: 2, minWidth: 180 }}
-                  />
-                  <input
-                    type="text"
-                    value={ex.expected}
-                    onChange={(e) => setActiveCfg((p) => {
-                      const next = [...p.speed.extras];
-                      next[idx] = { ...next[idx], expected: e.target.value };
-                      return { ...p, speed: { ...p.speed, extras: next } };
-                    })}
-                    placeholder="Expected"
-                    style={{ width: 90, minWidth: 80 }}
-                  />
-                  <input
-                    type="number"
-                    step="0.05"
-                    min="0"
-                    value={ex.tolerance}
-                    onChange={(e) => setActiveCfg((p) => {
-                      const next = [...p.speed.extras];
-                      next[idx] = { ...next[idx], tolerance: Number(e.target.value) || 0 };
-                      return { ...p, speed: { ...p.speed, extras: next } };
-                    })}
-                    placeholder="± tol"
-                    style={{ width: 70 }}
-                    title="Tolerance"
-                  />
-                  <button
-                    type="button"
-                    className="small danger"
-                    onClick={() => setActiveCfg((p) => ({
-                      ...p,
-                      speed: { ...p.speed, extras: p.speed.extras.filter((_, i) => i !== idx) },
-                    }))}
-                  >
-                    Remove
-                  </button>
-                </div>
-              ))}
-            </div>
+            ))}
           </div>
-        </div>
+        </details>
 
         {/* FW Versions Table */}
         <div className="kv-box">
@@ -722,24 +722,25 @@ export default function Settings() {
         </details>
       </section>
 
-      {/* Existing Extra Columns to track + Excel column browser */}
-      <section className="sec v2-card" style={{ padding: 14 }}>
-        <div className="head">
-          <div>
-            <h2>Extra Excel columns to extract on Import</h2>
-            <p className="muted">Full column names from the sheet, one per line. Saved with future imports and usable in extra speed checks or custom columns.</p>
+      {/* Collapsible Extra Columns to track + Excel column browser */}
+      <details className="v2-card" style={{ padding: 14 }}>
+        <summary style={{ cursor: 'pointer', fontWeight: 700, fontSize: 15 }}>
+          Extra Excel columns to extract on Import ({selectedList.length} selected)
+        </summary>
+        <div className="sec" style={{ marginTop: 12 }}>
+          <div className="head">
+            <p className="muted">Full column names from the sheet, one per line. Saved with future imports.</p>
+            <button type="button" disabled={scanning} onClick={() => fileRef.current && fileRef.current.click()}>
+              {scanning ? 'Reading Excel headers…' : 'Load columns from Excel/CSV'}
+            </button>
+            <input
+              ref={fileRef}
+              type="file"
+              accept=".xlsx,.csv"
+              hidden
+              onChange={(e) => { const f = e.target.files[0]; e.target.value = ''; onScanExcel(f); }}
+            />
           </div>
-          <button type="button" disabled={scanning} onClick={() => fileRef.current && fileRef.current.click()}>
-            {scanning ? 'Reading Excel headers…' : 'Load columns from Excel/CSV'}
-          </button>
-          <input
-            ref={fileRef}
-            type="file"
-            accept=".xlsx,.csv"
-            hidden
-            onChange={(e) => { const f = e.target.files[0]; e.target.value = ''; onScanExcel(f); }}
-          />
-        </div>
 
         <div className="col-browser">
           <div className="col-browser-top">
@@ -830,7 +831,8 @@ export default function Settings() {
             Save extra columns
           </button>
         </div>
-      </section>
+        </div>
+      </details>
     </div>
   );
 }

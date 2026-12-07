@@ -7,7 +7,7 @@ Stack: Next.js 14 (App Router, plain JavaScript), Prisma 5, Postgres. No login.
 ## Run it
 
 1. Create a Postgres database (Neon, Supabase or Vercel Postgres, free plans are enough).
-2. `cp .env.example .env` and set `DATABASE_URL` and `ADMIN_TOKEN`.
+2. `cp .env.example .env` and set `DATABASE_URL`.
 3. `npm install`
 4. `npm run db:push` (creates the tables)
 5. `npm run dev`, then open http://localhost:3000
@@ -28,7 +28,7 @@ Stack: Next.js 14 (App Router, plain JavaScript), Prisma 5, Postgres. No login.
 - **History and compare** lets you compare any two imports. **Analysis** shows the spread of versions and values plus a trend over time. **/bots/ID** shows one bot's timeline.
 - **Baselines & Settings** manages named per-type baselines (VDA, FW versions with `ignore`, BOOTS/extra speeds, time tolerance & NTP check, PLC IP, optional map MD5/group, disk/RAM thresholds), supports **Fill from fleet**, version history diff, JSON export/import, and extra columns to track.
 - **Compliance** shows a bot-by-check matrix (`Match`, `Mismatch`, `Unknown`, `No data`), failure summary cards, mismatch CSV export, and slide-over detail drawers.
-- **Auth & Retention**: mutating API routes (`POST /api/imports`, `DELETE /api/imports/[id]`, `PUT /api/settings`, `POST/PUT/DELETE /api/baselines`) require `ADMIN_TOKEN`. Imports retain the last 30 snapshots.
+- **Retention**: Imports retain the last 30 snapshots automatically, and individual imports can be deleted from the **Import** or **History & compare** pages.
 
 ## Files
 

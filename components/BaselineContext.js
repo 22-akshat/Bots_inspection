@@ -1,7 +1,6 @@
 'use client';
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { createDefaultBaselinesStore, normalizeBaselinesStore } from '@/lib/baselines';
-import { getStoredAdminToken, setStoredAdminToken } from '@/lib/useApi';
 
 const BaselineCtx = createContext(null);
 
@@ -9,7 +8,6 @@ export function BaselineProvider({ children }) {
   const [store, setStore] = useState(() => createDefaultBaselinesStore());
   const [selectedId, setSelectedId] = useState('');
   const [loaded, setLoaded] = useState(false);
-  const [adminToken, setAdminTokenState] = useState('');
 
   const refresh = useCallback(async () => {
     try {
@@ -26,14 +24,8 @@ export function BaselineProvider({ children }) {
   }, []);
 
   useEffect(() => {
-    setAdminTokenState(getStoredAdminToken());
     refresh();
   }, [refresh]);
-
-  const setAdminToken = useCallback((tok) => {
-    setStoredAdminToken(tok);
-    setAdminTokenState((tok || '').trim());
-  }, []);
 
   const selectedBaseline = useMemo(() => {
     const id = selectedId || store.activeId;
@@ -58,9 +50,7 @@ export function BaselineProvider({ children }) {
       setStore(norm);
       setSelectedId((prev) => (prev && norm.items.some((b) => b.id === prev) ? prev : norm.activeId));
     },
-    adminToken,
-    setAdminToken,
-  }), [store, loaded, selectedBaseline, activeBaseline, refresh, adminToken, setAdminToken]);
+  }), [store, loaded, selectedBaseline, activeBaseline, refresh]);
 
   return <BaselineCtx.Provider value={value}>{children}</BaselineCtx.Provider>;
 }

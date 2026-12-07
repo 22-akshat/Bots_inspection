@@ -428,21 +428,21 @@ export default function DashboardView({
           value={search}
           onChange={(e) => setSearch(e.target.value)}
           placeholder="Search bot ID or IP..."
-          style={{ minWidth: 180 }}
+          style={{ width: 165, minWidth: 140 }}
           aria-label="Search bots"
         />
 
         <label className="v2-chk">
           <input type="checkbox" checked={onlyVda} onChange={(e) => setOnlyVda(e.target.checked)} />
-          Only VDA differs
+          VDA differs
         </label>
         <label className="v2-chk">
           <input type="checkbox" checked={onlyFw} onChange={(e) => setOnlyFw(e.target.checked)} />
-          Only FW differs
+          FW differs
         </label>
         <label className="v2-chk">
           <input type="checkbox" checked={onlyAlerts} onChange={(e) => setOnlyAlerts(e.target.checked)} />
-          Only bots with alerts
+          Alerts
         </label>
 
         {fwComp ? (
@@ -465,16 +465,16 @@ export default function DashboardView({
               value={selectedImportId || ''}
               onChange={(e) => onSelectImport(e.target.value)}
               aria-label="Choose saved import"
-              style={{ maxWidth: 260 }}
+              style={{ maxWidth: 205 }}
             >
               {imports.map((i) => <option key={i.id} value={i.id}>#{i.id} · {i.fileName} · {fmtDate(i.createdAt)}</option>)}
             </select>
           ) : (
             <span className="muted">{importInfo.fileName} · {fmtDate(importInfo.createdAt)}</span>
           )}
-          {previousId ? <Link className="btn small" href={`/history?from=${previousId}&to=${importInfo.id}`}>Diff vs prev</Link> : null}
-          <button type="button" className="small" onClick={() => setSettingsOpen(true)}>Columns &amp; Thresholds</button>
-          {onExport ? <button type="button" className="small" onClick={onExport}>Download Excel</button> : null}
+          {previousId ? <Link className="btn small" href={`/history?from=${previousId}&to=${importInfo.id}`}>Diff</Link> : null}
+          <button type="button" className="small" onClick={() => setSettingsOpen(true)}>Columns</button>
+          {onExport ? <button type="button" className="small" onClick={onExport}>Excel</button> : null}
         </div>
       </section>
 
