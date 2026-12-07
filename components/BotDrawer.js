@@ -97,22 +97,86 @@ export function BotDetailDrawer({ bot, baselines, baselineName, onClose }) {
             </div>
           </div>
 
-          {bot.fw_diffs.length > 0 ? (
-            <div className="kv-box">
-              <div className="kv-head">FW differences ({FW_VERSIONS_PREFIX}*, {bot.fw_diffs.length})</div>
-              <div className="kv-grid">
-                {bot.fw_diffs.map((df) => (
-                  <div key={df.component} style={{ display: 'contents' }}>
-                    <div className="kv-k kv-bad mono">
-                      <div>{df.component}</div>
-                      <div className="muted" style={{ fontSize: 10 }}>{FW_VERSIONS_PREFIX}{df.component}</div>
-                    </div>
-                    <div className="kv-v kv-bad mono">{df.value} <span className="muted">(expected: {df.usual})</span></div>
+          {(() => {
+            const fwItems = bot.fw_items || [];
+            const nonMatches = fwItems.filter((it) => it.result !== 'match');
+            const matches = fwItems.filter((it) => it.result === 'match');
+            return (
+              <div className="kv-box">
+                <div className="kv-head" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
+                  <span>Firmware vs baseline ({FW_VERSIONS_PREFIX}*)</span>
+                  {bot.is_dead
+                    ? statusBadge('nodata', 'No data')
+                    : bot.fw_status === 'unreadable'
+                      ? statusBadge('unknown', 'Unknown')
+                      : nonMatches.length === 0
+                        ? statusBadge('match', `${matches.length} Match`)
+                        : statusBadge(bot.fw_wrong_diffs?.length ? 'mismatch' : 'unknown', `${bot.fw_wrong_diffs?.length || 0} Mismatch · ${bot.fw_unknown_diffs?.length || 0} Unknown`)}
+                </div>
+
+                {bot.is_dead ? (
+                  <div style={{ padding: '8px 10px' }} className="muted">Bot unreachable (dead_bot).</div>
+                ) : bot.fw_status === 'unreadable' ? (
+                  <div style={{ padding: '8px 10px' }} className="muted">
+                    {statusBadge('unknown', 'Unknown')} Firmware unreadable ({bot.fw_error || 'error'}).
                   </div>
-                ))}
+                ) : (
+                  <>
+                    {nonMatches.length > 0 ? (
+                      <div style={{ overflowX: 'auto' }}>
+                        <table className="v2-mini-table">
+                          <thead>
+                            <tr><th>Component</th><th>Actual</th><th>Expected</th><th>Result</th></tr>
+                          </thead>
+                          <tbody>
+                            {nonMatches.map((it) => (
+                              <tr key={it.component} className={it.result === 'mismatch' ? 'kv-bad' : ''}>
+                                <td className="mono">
+                                  <div className="bold">{it.component}</div>
+                                  <div className="muted" style={{ fontSize: 10 }}>{FW_VERSIONS_PREFIX}{it.component}</div>
+                                </td>
+                                <td className="mono" style={{ whiteSpace: 'normal' }}>{it.actual}</td>
+                                <td className="mono muted" style={{ whiteSpace: 'normal' }}>{it.expected}</td>
+                                <td>{statusBadge(it.result, it.result === 'mismatch' ? 'Mismatch' : 'Unknown')}</td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    ) : null}
+
+                    {matches.length > 0 ? (
+                      <details style={{ borderTop: nonMatches.length > 0 ? '1px solid var(--line)' : undefined }}>
+                        <summary style={{ padding: '7px 10px', cursor: 'pointer', fontSize: 12, fontWeight: 600 }} className="muted">
+                          Matches ({matches.length} components)
+                        </summary>
+                        <div style={{ overflowX: 'auto' }}>
+                          <table className="v2-mini-table">
+                            <thead>
+                              <tr><th>Component</th><th>Actual</th><th>Expected</th><th>Result</th></tr>
+                            </thead>
+                            <tbody>
+                              {matches.map((it) => (
+                                <tr key={it.component}>
+                                  <td className="mono">
+                                    <div className="bold">{it.component}</div>
+                                    <div className="muted" style={{ fontSize: 10 }}>{FW_VERSIONS_PREFIX}{it.component}</div>
+                                  </td>
+                                  <td className="mono" style={{ whiteSpace: 'normal' }}>{it.actual}</td>
+                                  <td className="mono muted" style={{ whiteSpace: 'normal' }}>{it.expected}</td>
+                                  <td>{statusBadge('match', 'Match')}</td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      </details>
+                    ) : null}
+                  </>
+                )}
               </div>
-            </div>
-          ) : null}
+            );
+          })()}
 
           {grouped.map(([grp, fields]) => (
             <details key={grp} className="kv-box" open={['Identity', 'Time', 'Map', 'PLC', 'System'].includes(grp)}>

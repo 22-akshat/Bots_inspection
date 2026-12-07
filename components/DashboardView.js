@@ -186,7 +186,7 @@ export default function DashboardView({
     const q = search.trim().toLowerCase();
     return scopedBots.filter((b) => {
       if (onlyAlerts && b.alert_count === 0) return false;
-      if (onlyFw && !(b.fw_diff_count > 0 || b.fw_status === 'unreadable')) return false;
+      if (onlyFw && b.fw_diff_count === 0) return false;
       if (onlyVda && !b.vda_unusual) return false;
       if (fwComp && !b.fw_diff_components.includes(fwComp)) return false;
       if (q && !b.id.toLowerCase().includes(q) && !b.ip.toLowerCase().includes(q)) return false;
@@ -230,13 +230,29 @@ export default function DashboardView({
 
   const fwBars = useMemo(() => {
     const reach = fleet.bots.filter((b) => !b.is_dead && (typeFilter === 'all' || b.type === typeFilter));
-    const counts = new Map();
+    const map = new Map();
     for (const b of reach) {
-      for (const comp of b.fw_diff_components) counts.set(comp, (counts.get(comp) || 0) + 1);
+      for (const df of (b.fw_wrong_diffs || [])) {
+        if (!map.has(df.component)) {
+          map.set(df.component, { count: 0, expectedSet: new Set(), actualCounts: new Map() });
+        }
+        const entry = map.get(df.component);
+        entry.count++;
+        entry.expectedSet.add(df.usual);
+        entry.actualCounts.set(df.value, (entry.actualCounts.get(df.value) || 0) + 1);
+      }
     }
-    const items = [...counts.entries()].sort((a, b) => b[1] - a[1]);
-    const max = Math.max(1, ...items.map((x) => x[1]));
-    return items.map(([comp, cnt]) => ({ component: comp, count: cnt, pct: (cnt / max) * 100 }));
+    const items = [...map.entries()].map(([comp, info]) => {
+      const actualSorted = [...info.actualCounts.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+      return {
+        component: comp,
+        count: info.count,
+        expected: [...info.expectedSet].join(' / '),
+        mostCommonActual: actualSorted[0]?.[0] || '—',
+      };
+    }).sort((a, b) => b.count - a.count || a.component.localeCompare(b.component));
+    const max = Math.max(1, ...items.map((x) => x.count));
+    return items.map((it) => ({ ...it, pct: (it.count / max) * 100 }));
   }, [fleet.bots, typeFilter]);
 
   const activeTypes = typeFilter === 'all' ? ['HTM', 'VTM'] : [typeFilter];
@@ -311,17 +327,36 @@ export default function DashboardView({
       return badge(`— ${val || 'unknown'}`, 'b-unk');
     }
     if (col === 'fw_differs') {
-      if (val === 'n/a') return badge('— n/a', 'b-unk');
-      if (val === 'unreadable') return badge('? unreadable', 'b-warn');
-      if (bot.fw_diff_count > 0) {
-        const tooltip = bot.fw_diffs.map((d) => `${d.component}: ${d.value} (expected ${d.usual})`).join(', ');
+      if (bot.is_dead || val === 'n/a') return badge('— n/a', 'b-unk');
+      const wrongList = bot.fw_wrong_diffs || [];
+      const unknownList = bot.fw_unknown_diffs || [];
+      const allIssues = [...wrongList, ...unknownList];
+      const tooltip = allIssues.length
+        ? allIssues.map((d) => `${d.component}, ${d.value}, ${d.usual}`).join('\n')
+        : (bot.fw_status === 'unreadable' ? `firmware_configs_error, ${bot.fw_error || 'unreadable'}, readable FW` : undefined);
+
+      if (wrongList.length > 0) {
+        const first = wrongList[0];
+        const extra = allIssues.length - 1;
+        const summaryText = `${first.component}: has ${first.value}, expected ${first.usual}${extra > 0 ? ` +${extra} more` : ''}`;
         return (
-          <>
-            {badge(`✕ ${val}`, 'b-bad', tooltip)}{' '}
-            <span className="mono" style={{ fontSize: 11, color: 'var(--crit)' }} title={tooltip}>
-              {bot.fw_diff_components.join(', ')}
-            </span>
-          </>
+          <span title={tooltip} style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+            <span className="v2-badge b-bad"><span aria-hidden="true">✕</span> Mismatch</span>
+            <span className="mono" style={{ fontSize: 11.5, color: 'var(--crit)' }}>{summaryText}</span>
+          </span>
+        );
+      }
+      if (bot.fw_status === 'unreadable' || unknownList.length > 0) {
+        const first = unknownList[0];
+        const extra = unknownList.length - 1;
+        const detailTxt = first
+          ? `${first.component}: missing, expected ${first.usual}${extra > 0 ? ` +${extra} more` : ''}`
+          : 'firmware unreadable';
+        return (
+          <span title={tooltip} style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+            <span className="v2-badge b-warn"><span aria-hidden="true">?</span> unknown</span>
+            <span className="mono" style={{ fontSize: 11.5, color: 'var(--warn)' }}>{detailTxt}</span>
+          </span>
         );
       }
       return badge('✓ all match', 'b-ok');
@@ -463,11 +498,17 @@ export default function DashboardView({
           type="button"
           className={`v2-kpi clickable${onlyFw ? ' active-filter' : ''}`}
           onClick={() => setOnlyFw((v) => !v)}
-          title="Click to filter bots with wrong/unreadable FW"
+          title="Click to filter bots with wrong FW"
         >
           <div className="v2-kpi-label">FW differs</div>
-          <div className="v2-kpi-val" style={{ color: kpis.fw_differs ? 'var(--crit)' : 'var(--ok)' }}>{kpis.fw_differs}</div>
-          <div className="v2-kpi-sub"><span>wrong: {kpis.fw_wrong}</span><span>&middot;</span><span>unread: {kpis.fw_unreadable}</span></div>
+          <div className="v2-kpi-val" style={{ color: kpis.fw_wrong ? 'var(--crit)' : 'var(--ok)' }}>{kpis.fw_wrong}</div>
+          <div className="v2-kpi-sub">
+            {badge(`wrong: ${kpis.fw_wrong}`, kpis.fw_wrong ? 'b-bad' : 'b-ok')}{' '}
+            {badge(`unknown: ${kpis.fw_unknown}`, kpis.fw_unknown ? 'b-warn' : 'b-neu')}
+          </div>
+          <div className="muted" style={{ fontSize: 11, marginTop: 2 }}>
+            Bots with at least one FW component different from the baseline.
+          </div>
         </button>
 
         <div className="v2-kpi">
@@ -720,8 +761,21 @@ export default function DashboardView({
                 const v = rep.vda;
                 const f = rep.fw;
                 const compsToShow = showAllFwComps ? f.components : f.components.filter((c) => c.has_diff);
+                const over80 = f.readable_count > 0 ? f.components.filter((c) => c.wrong_only_count / f.readable_count > 0.8) : [];
                 return (
                   <div key={typ} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                    {over80.map((c) => (
+                      <div
+                        key={`warn-${c.component}`}
+                        className="v2-badge b-warn"
+                        style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: 10, padding: '10px 12px', whiteSpace: 'normal' }}
+                      >
+                        <span>
+                          <strong>{c.component}</strong> differs on <strong>{c.wrong_only_count}</strong> of <strong>{f.readable_count}</strong> {typ} bots. This usually means the baseline value is wrong, not the bots. Check Settings &gt; Baseline.
+                        </span>
+                        <Link href="/settings" className="btn small">Open baseline</Link>
+                      </div>
+                    ))}
                     <div className="kv-box">
                       <div className="kv-head" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
                         <span>{typ} — VDA check (expected: {v.usual || 'none'})</span>
@@ -993,12 +1047,19 @@ export default function DashboardView({
                   key={bar.component}
                   type="button"
                   className={`v2-bar-row clickable${fwComp === bar.component ? ' selected' : ''}`}
+                  style={{ display: 'flex', flexDirection: 'column', alignItems: 'stretch', gap: 4, padding: '6px 8px', border: '1px solid var(--line)', borderRadius: 6 }}
                   onClick={() => setFwComp((prev) => (prev === bar.component ? '' : bar.component))}
                   title={`Click to filter bots where ${FW_VERSIONS_PREFIX}${bar.component} differs`}
                 >
-                  <div className="v2-bar-label mono">{bar.component}</div>
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 36px', alignItems: 'center', gap: 8 }}>
+                    <div className="v2-bar-label mono">{bar.component}</div>
+                    <div className="v2-bar-val"><strong>{bar.count}</strong></div>
+                  </div>
                   <div className="v2-bar-track"><div className="v2-bar-fill f-crit" style={{ width: `${bar.pct}%` }} /></div>
-                  <div className="v2-bar-val">{bar.count}</div>
+                  <div className="mono muted" style={{ fontSize: 10.5, overflowWrap: 'anywhere' }}>
+                    <div>Baseline: {bar.expected}</div>
+                    <div>Most common actual: {bar.mostCommonActual}</div>
+                  </div>
                 </button>
               ))}
             </div>
