@@ -2,12 +2,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useBaselines } from './BaselineContext';
-import { BotDetailDrawer, TableSettingsDrawer } from './BotDrawer';
+import { BotDetailDrawer } from './BotDrawer';
+import TableSettingsDrawer from './TableSettingsDrawer';
 import { FW_VERSIONS_PREFIX } from '@/lib/constants';
+import { DEFAULT_LOCAL_THRESHOLDS } from '@/lib/column-meta';
 import {
   CHECK_META,
-  COLUMN_LABELS,
-  CRITICAL_DISK_PCT,
   DEFAULT_VISIBLE_COLUMNS,
   analyzeFleetV2,
   compareIds,
@@ -17,9 +17,12 @@ import {
 import { downloadBlob } from '@/lib/download';
 import { fmtDate } from '@/lib/useApi';
 
-const LS_COLS_KEY = 'bfc_next_visible_cols_v2';
+const LS_COLS_PREFIX = 'visibleColumns_v2.';
+const LEGACY_COLS_KEYS = ['bfc_next_visible_cols_v2', 'visibleColumns.HTM', 'visibleColumns.VTM'];
 const LS_DISK_KEY = 'bfc_disk_thresh_v2';
 const LS_RAM_KEY = 'bfc_ram_thresh_v2';
+const LS_THRESH_KEY = 'bfc_thresholds_v2';
+const LS_THRESH_PREFIX = 'bfc_thresholds_v2.';
 
 function badge(text, cls, title = '') {
   return <span className={`v2-badge ${cls}`} title={title || undefined}>{text}</span>;
@@ -89,7 +92,7 @@ export default function DashboardView({
 }) {
   const { selectedBaseline } = useBaselines();
 
-  const [typeFilter, setTypeFilter] = useState('all');
+  const [typeFilter, setTypeFilter] = useState('HTM');
   const [vdaFilter, setVdaFilter] = useState('all');
   const [search, setSearch] = useState('');
   const [onlyVda, setOnlyVda] = useState(false);
@@ -102,9 +105,11 @@ export default function DashboardView({
   const [failCheckFilter, setFailCheckFilter] = useState('');
   const [sort, setSort] = useState({ col: 'id', dir: 'asc' });
 
-  const [diskOverride, setDiskOverride] = useState(null);
-  const [ramOverride, setRamOverride] = useState(null);
-  const [visibleCols, setVisibleCols] = useState(DEFAULT_VISIBLE_COLUMNS);
+  const [thresholdOverridesByType, setThresholdOverridesByType] = useState({ HTM: {}, VTM: {} });
+  const [visibleColsByType, setVisibleColsByType] = useState({
+    HTM: DEFAULT_VISIBLE_COLUMNS,
+    VTM: DEFAULT_VISIBLE_COLUMNS,
+  });
   const [selectedBotId, setSelectedBotId] = useState(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
 
@@ -120,32 +125,118 @@ export default function DashboardView({
       if (tabParam && ['all', 'compliance', 'fw-vda', 'map', 'alerts'].includes(tabParam)) {
         setActiveTab(tabParam);
       }
-      const savedCols = JSON.parse(localStorage.getItem(LS_COLS_KEY) || 'null');
-      if (Array.isArray(savedCols) && savedCols.length) {
-        const cleaned = savedCols.filter((c) => c !== 'bot_status');
-        if (cleaned.length) setVisibleCols(cleaned.includes('id') ? cleaned : ['id', ...cleaned]);
+
+      for (const oldKey of LEGACY_COLS_KEYS) {
+        localStorage.removeItem(oldKey);
       }
-      const d = Number(localStorage.getItem(LS_DISK_KEY));
-      const r = Number(localStorage.getItem(LS_RAM_KEY));
-      if (Number.isFinite(d) && d > 0) setDiskOverride(d);
-      if (Number.isFinite(r) && r > 0) setRamOverride(r);
+      const nextColsByType = { HTM: DEFAULT_VISIBLE_COLUMNS, VTM: DEFAULT_VISIBLE_COLUMNS };
+      for (const typ of ['HTM', 'VTM']) {
+        const saved = JSON.parse(localStorage.getItem(`${LS_COLS_PREFIX}${typ}`) || 'null');
+        if (Array.isArray(saved) && saved.length) {
+          const cleaned = saved.filter((c) => c !== 'bot_status');
+          if (cleaned.length) nextColsByType[typ] = cleaned.includes('id') ? cleaned : ['id', ...cleaned];
+        }
+      }
+      setVisibleColsByType(nextColsByType);
+
+      const parseThreshObj = (raw) => {
+        const out = {};
+        if (!raw || typeof raw !== 'object') return out;
+        for (const k of Object.keys(DEFAULT_LOCAL_THRESHOLDS)) {
+          const v = Number(raw[k]);
+          if (Number.isFinite(v) && v > 0) out[k] = v;
+        }
+        return out;
+      };
+
+      const legacyThresh = JSON.parse(localStorage.getItem(LS_THRESH_KEY) || 'null');
+      const legacyParsed = parseThreshObj(legacyThresh);
+      if (Object.keys(legacyParsed).length === 0) {
+        const d = Number(localStorage.getItem(LS_DISK_KEY));
+        const r = Number(localStorage.getItem(LS_RAM_KEY));
+        if (Number.isFinite(d) && d > 0) legacyParsed.diskWarn = d;
+        if (Number.isFinite(r) && r > 0) legacyParsed.ramWarn = r;
+      }
+
+      const nextThreshByType = { HTM: {}, VTM: {} };
+      for (const typ of ['HTM', 'VTM']) {
+        const raw = JSON.parse(localStorage.getItem(`${LS_THRESH_PREFIX}${typ}`) || 'null');
+        nextThreshByType[typ] = raw ? parseThreshObj(raw) : { ...legacyParsed };
+      }
+      setThresholdOverridesByType(nextThreshByType);
     } catch {
       // ignore localStorage/URL errors
     }
   }, []);
 
+  const baselineDefaultThresholds = useMemo(() => {
+    const cfg = selectedBaseline?.[typeFilter.toLowerCase()] || {};
+    return {
+      cpuTempWarn: DEFAULT_LOCAL_THRESHOLDS.cpuTempWarn,
+      cpuTempCrit: DEFAULT_LOCAL_THRESHOLDS.cpuTempCrit,
+      ramWarn: Number(cfg.thresholds?.ramPct) || DEFAULT_LOCAL_THRESHOLDS.ramWarn,
+      ramCrit: DEFAULT_LOCAL_THRESHOLDS.ramCrit,
+      diskWarn: Number(cfg.thresholds?.diskPct) || DEFAULT_LOCAL_THRESHOLDS.diskWarn,
+      diskCrit: DEFAULT_LOCAL_THRESHOLDS.diskCrit,
+      clockDriftWarn: Number.isFinite(Number(cfg.time?.toleranceSec))
+        ? Number(cfg.time.toleranceSec)
+        : DEFAULT_LOCAL_THRESHOLDS.clockDriftWarn,
+    };
+  }, [selectedBaseline, typeFilter]);
+
+  const activeThresholdOverrides = thresholdOverridesByType[typeFilter] || {};
+  const effectiveThresholds = useMemo(
+    () => ({ ...baselineDefaultThresholds, ...activeThresholdOverrides }),
+    [baselineDefaultThresholds, activeThresholdOverrides]
+  );
+
   const fleet = useMemo(
     () => analyzeFleetV2(records || [], {
       baseline: selectedBaseline,
       importCreatedAt: importInfo?.createdAt,
-      diskThresh: diskOverride ?? undefined,
-      ramThresh: ramOverride ?? undefined,
+      diskThresh: {
+        HTM: thresholdOverridesByType.HTM?.diskWarn,
+        VTM: thresholdOverridesByType.VTM?.diskWarn,
+      },
+      ramThresh: {
+        HTM: thresholdOverridesByType.HTM?.ramWarn,
+        VTM: thresholdOverridesByType.VTM?.ramWarn,
+      },
+      timeToleranceSec: {
+        HTM: thresholdOverridesByType.HTM?.clockDriftWarn,
+        VTM: thresholdOverridesByType.VTM?.clockDriftWarn,
+      },
     }),
-    [records, selectedBaseline, importInfo?.createdAt, diskOverride, ramOverride]
+    [records, selectedBaseline, importInfo?.createdAt, thresholdOverridesByType]
   );
 
-  const effectiveDiskThresh = diskOverride ?? fleet.baselines.expected_by_type.HTM.diskThresh;
-  const effectiveRamThresh = ramOverride ?? fleet.baselines.expected_by_type.HTM.ramThresh;
+  const catalogForType = useMemo(
+    () => fleet.getColumnsForType(typeFilter),
+    [fleet, typeFilter]
+  );
+
+  const catalogForTypeMap = useMemo(() => {
+    const map = new Map();
+    for (const c of catalogForType) map.set(c.name, c);
+    return map;
+  }, [catalogForType]);
+
+  const visibleCols = useMemo(() => {
+    const raw = visibleColsByType[typeFilter] || DEFAULT_VISIBLE_COLUMNS;
+    const filtered = raw.filter((col) => col === 'id' || catalogForTypeMap.has(col));
+    if (!filtered.includes('id')) filtered.unshift('id');
+    return filtered;
+  }, [visibleColsByType, typeFilter, catalogForTypeMap]);
+
+  const defaultColsForType = useMemo(
+    () => DEFAULT_VISIBLE_COLUMNS.filter((col) => col === 'id' || catalogForTypeMap.has(col)),
+    [catalogForTypeMap]
+  );
+
+  const baselineCheckedFw = useMemo(() => {
+    const fwMap = fleet.baselines?.expected_by_type?.[typeFilter]?.fw || {};
+    return Object.keys(fwMap);
+  }, [fleet.baselines, typeFilter]);
 
   const typeCounts = useMemo(() => {
     let htm = 0;
@@ -172,6 +263,16 @@ export default function DashboardView({
       setVdaFilter('all');
     }
   }, [vdaOptions, vdaFilter]);
+
+  useEffect(() => {
+    if (sort.col !== 'id' && !catalogForTypeMap.has(sort.col)) {
+      setSort({ col: 'id', dir: 'asc' });
+    }
+  }, [catalogForTypeMap, sort.col]);
+
+  useEffect(() => {
+    setFwComp('');
+  }, [typeFilter]);
 
   // Single source of truth for KPIs + Compliance summary + downstream filtering
   const scopedBots = useMemo(
@@ -262,8 +363,8 @@ export default function DashboardView({
   }, 0);
 
   const selectedBot = useMemo(
-    () => (selectedBotId ? fleet.bots.find((b) => b.id === selectedBotId) || null : null),
-    [fleet.bots, selectedBotId]
+    () => (selectedBotId ? fleet.bots.find((b) => b.id === selectedBotId && b.type === typeFilter) || null : null),
+    [fleet.bots, selectedBotId, typeFilter]
   );
 
   // Keep synced horizontal scrollbar width updated
@@ -279,28 +380,55 @@ export default function DashboardView({
   }
 
   function handleSaveCols(cols) {
-    const next = cols.includes('id') ? cols : ['id', ...cols];
-    setVisibleCols(next);
-    try { localStorage.setItem(LS_COLS_KEY, JSON.stringify(next)); } catch {}
+    const cleaned = cols.filter((c) => c === 'id' || catalogForTypeMap.has(c));
+    const next = cleaned.includes('id') ? cleaned : ['id', ...cleaned];
+    setVisibleColsByType((prev) => ({ ...prev, [typeFilter]: next }));
+    try { localStorage.setItem(`${LS_COLS_PREFIX}${typeFilter}`, JSON.stringify(next)); } catch {}
   }
 
-  function handleApplyThresholds(d, r) {
-    setDiskOverride(d);
-    setRamOverride(r);
+  function handleChangeThresholds(nextFull) {
+    const overrides = {};
+    for (const k of Object.keys(baselineDefaultThresholds)) {
+      const val = Number(nextFull[k]);
+      if (Number.isFinite(val) && val > 0 && val !== baselineDefaultThresholds[k]) {
+        overrides[k] = val;
+      }
+    }
+    setThresholdOverridesByType((prev) => ({ ...prev, [typeFilter]: overrides }));
     try {
-      localStorage.setItem(LS_DISK_KEY, String(d));
-      localStorage.setItem(LS_RAM_KEY, String(r));
+      if (Object.keys(overrides).length > 0) {
+        localStorage.setItem(`${LS_THRESH_PREFIX}${typeFilter}`, JSON.stringify(overrides));
+      } else {
+        localStorage.removeItem(`${LS_THRESH_PREFIX}${typeFilter}`);
+      }
+      if (overrides.diskWarn !== undefined) localStorage.setItem(LS_DISK_KEY, String(overrides.diskWarn));
+      else localStorage.removeItem(LS_DISK_KEY);
+      if (overrides.ramWarn !== undefined) localStorage.setItem(LS_RAM_KEY, String(overrides.ramWarn));
+      else localStorage.removeItem(LS_RAM_KEY);
     } catch {}
+  }
+
+  function handleResetThresholds() {
+    setThresholdOverridesByType((prev) => ({ ...prev, [typeFilter]: {} }));
+    try {
+      localStorage.removeItem(`${LS_THRESH_PREFIX}${typeFilter}`);
+      localStorage.removeItem(LS_DISK_KEY);
+      localStorage.removeItem(LS_RAM_KEY);
+    } catch {}
+  }
+
+  function colHeaderLabel(col) {
+    return catalogForTypeMap.get(col)?.label || col;
   }
 
   function exportCsv() {
     const csvEsc = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
-    const lines = [visibleCols.map((c) => csvEsc(COLUMN_LABELS[c] || c)).join(',')];
+    const lines = [visibleCols.map((c) => csvEsc(colHeaderLabel(c))).join(',')];
     for (const b of sortedBots) {
       lines.push(visibleCols.map((c) => csvEsc(getCellValue(b, c))).join(','));
     }
     const blob = new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
-    downloadBlob(blob, `bot_fleet_check_${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}.csv`);
+    downloadBlob(blob, `${typeFilter}_bot_fleet_check_${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}.csv`);
   }
 
   function exportComplianceCsv() {
@@ -315,7 +443,7 @@ export default function DashboardView({
       }
     }
     const blob = new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
-    downloadBlob(blob, `compliance_mismatches_${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}.csv`);
+    downloadBlob(blob, `${typeFilter}_compliance_mismatches_${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}.csv`);
   }
 
   function formatCell(bot, col) {
@@ -361,6 +489,17 @@ export default function DashboardView({
       }
       return badge('✓ all match', 'b-ok');
     }
+    if (col.startsWith(FW_VERSIONS_PREFIX)) {
+      const comp = col.slice(FW_VERSIONS_PREFIX.length);
+      const item = (bot.fw_items || []).find((it) => it.component === comp);
+      if (item) {
+        if (item.result === 'match') return badge(`✓ ${val || item.actual}`, 'b-ok');
+        if (item.result === 'mismatch') return badge(`✕ ${val || item.actual}`, 'b-bad', `Expected: ${item.expected}`);
+        if (item.result === 'unknown') return badge('? missing', 'b-warn', `Expected: ${item.expected}`);
+      }
+      if (!val) return <span style={{ color: 'var(--soft)' }}>—</span>;
+      return <span className="mono">{String(val)}</span>;
+    }
     if (col === 'bot_time_local') {
       const tChk = bot.checks?.time;
       const tip = tChk ? tChk.detail : undefined;
@@ -380,15 +519,38 @@ export default function DashboardView({
     if (col === 'ram_use') {
       if (val === null || val === undefined || val === '') return <span style={{ color: 'var(--soft)' }}>unknown</span>;
       const n = Number(val);
-      return <span className="mono" style={n > effectiveRamThresh ? { color: 'var(--crit)', fontWeight: 700 } : undefined}>{n.toFixed(1)}%</span>;
+      const style = n >= effectiveThresholds.ramCrit
+        ? { color: 'var(--crit)', fontWeight: 700 }
+        : (n > effectiveThresholds.ramWarn ? { color: 'var(--warn)', fontWeight: 700 } : undefined);
+      return <span className="mono" style={style}>{n.toFixed(1)}%</span>;
     }
     if (col === 'disk_use') {
       if (val === null || val === undefined || val === '') return <span style={{ color: 'var(--soft)' }}>unknown</span>;
       const n = Number(val);
-      const style = n >= CRITICAL_DISK_PCT
+      const style = n >= effectiveThresholds.diskCrit
         ? { color: 'var(--crit)', fontWeight: 700 }
-        : (n > effectiveDiskThresh ? { color: 'var(--warn)', fontWeight: 700 } : undefined);
+        : (n > effectiveThresholds.diskWarn ? { color: 'var(--warn)', fontWeight: 700 } : undefined);
       return <span className="mono" style={style}>{n.toFixed(0)}%</span>;
+    }
+    if (col === 'sys.cpu_temp_c') {
+      if (val === null || val === undefined || val === '' || val === 'dead_bot' || val === 'unknown') {
+        return <span style={{ color: 'var(--soft)' }}>{val ? String(val) : '—'}</span>;
+      }
+      const n = Number(val);
+      if (Number.isFinite(n)) {
+        const style = n > effectiveThresholds.cpuTempCrit
+          ? { color: 'var(--crit)', fontWeight: 700 }
+          : (n >= effectiveThresholds.cpuTempWarn ? { color: 'var(--warn)', fontWeight: 700 } : undefined);
+        return <span className="mono" style={style}>{n} °C</span>;
+      }
+    }
+    if (col === 'time_drift_sec') {
+      if (val === null || val === undefined || val === '') return <span style={{ color: 'var(--soft)' }}>—</span>;
+      const n = Number(val);
+      if (Number.isFinite(n)) {
+        const style = Math.abs(n) > effectiveThresholds.clockDriftWarn ? { color: 'var(--warn)', fontWeight: 700 } : undefined;
+        return <span className="mono" style={style}>{n > 0 ? `+${n}` : n} s</span>;
+      }
     }
     if (col === 'forward_top_speed') {
       if (val === null || val === undefined || val === '') return <span style={{ color: 'var(--soft)' }}>unknown</span>;
@@ -411,7 +573,6 @@ export default function DashboardView({
       {/* Snapshot bar + Shared Filters */}
       <section className="v2-filter-bar">
         <div className="v2-seg" role="group" aria-label="Bot type filter">
-          <button type="button" className={typeFilter === 'all' ? 'active' : ''} onClick={() => setTypeFilter('all')}>All ({typeCounts.total})</button>
           <button type="button" className={typeFilter === 'HTM' ? 'active' : ''} onClick={() => setTypeFilter('HTM')}>HTM ({typeCounts.htm})</button>
           <button type="button" className={typeFilter === 'VTM' ? 'active' : ''} onClick={() => setTypeFilter('VTM')}>VTM ({typeCounts.vtm})</button>
         </div>
@@ -474,7 +635,21 @@ export default function DashboardView({
           )}
           {previousId ? <Link className="btn small" href={`/history?from=${previousId}&to=${importInfo.id}`}>Diff</Link> : null}
           <button type="button" className="small" onClick={() => setSettingsOpen(true)}>Columns</button>
-          {onExport ? <button type="button" className="small" onClick={onExport}>Excel</button> : null}
+          {onExport ? (
+            <button
+              type="button"
+              className="small"
+              onClick={() => onExport({
+                activeType: typeFilter,
+                visibleCols,
+                colLabels: Object.fromEntries(visibleCols.map((c) => [c, colHeaderLabel(c)])),
+                bots: sortedBots,
+                getCellText: getCellValue,
+              })}
+            >
+              Excel
+            </button>
+          ) : null}
         </div>
       </section>
 
@@ -629,14 +804,14 @@ export default function DashboardView({
                   <thead>
                     <tr>
                       {visibleCols.map((col, idx) => {
-                        const label = COLUMN_LABELS[col] || col;
+                        const label = colHeaderLabel(col);
                         const ind = sort.col === col ? (sort.dir === 'asc' ? ' ▲' : ' ▼') : '';
                         return (
                           <th
                             key={col}
                             className={idx === 0 ? 'sticky-col' : undefined}
                             onClick={() => toggleSort(col)}
-                            title={col}
+                            title={`${label} (${col})`}
                           >
                             {label}{ind}
                           </th>
@@ -650,8 +825,15 @@ export default function DashboardView({
                     ) : sortedBots.map((bot) => (
                       <tr
                         key={bot.id}
+                        tabIndex={0}
                         onClick={() => {
                           if (!(dragRef.current && dragRef.current.moved)) setSelectedBotId(bot.id);
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            setSelectedBotId(bot.id);
+                          }
                         }}
                       >
                         {visibleCols.map((col, idx) => (
@@ -731,7 +913,17 @@ export default function DashboardView({
                     {complianceBots.length === 0 ? (
                       <tr><td colSpan={2 + CHECK_META.length} className="empty">No matching bots.</td></tr>
                     ) : complianceBots.map((bot) => (
-                      <tr key={bot.id} onClick={() => setSelectedBotId(bot.id)}>
+                      <tr
+                        key={bot.id}
+                        tabIndex={0}
+                        onClick={() => setSelectedBotId(bot.id)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            setSelectedBotId(bot.id);
+                          }
+                        }}
+                      >
                         <td className="sticky-col mono"><strong>{bot.id}</strong></td>
                         <td>{bot.type}</td>
                         {CHECK_META.map((cm) => (
@@ -814,7 +1006,7 @@ export default function DashboardView({
 
                     <div className="kv-box">
                       <div className="kv-head" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
-                        <span>{typ} — Firmware versions ({FW_VERSIONS_PREFIX}*, {f.components.length})</span>
+                        <span>{typ} — Firmware versions ({f.components.length})</span>
                         <span>
                           {badge(`✓ match: ${f.match_count}`, 'b-ok')}{' '}
                           {badge(`${f.differs_count ? '✕' : '✓'} mismatch: ${f.differs_count}`, f.differs_count ? 'b-bad' : 'b-ok')}{' '}
@@ -863,7 +1055,7 @@ export default function DashboardView({
 
                       <div style={{ overflowX: 'auto' }}>
                         <table>
-                          <thead><tr><th>Sheet column ({FW_VERSIONS_PREFIX}*)</th><th>Check</th><th>Expected Version</th><th>Mismatch Versions &amp; Bots</th></tr></thead>
+                          <thead><tr><th>Component</th><th>Check</th><th>Expected Version</th><th>Mismatch Versions &amp; Bots</th></tr></thead>
                           <tbody>
                             {compsToShow.length === 0 ? (
                               <tr>
@@ -876,10 +1068,9 @@ export default function DashboardView({
                             ) : compsToShow.map((c) => {
                               const wrongVariants = c.variants.filter((vr) => !vr.is_usual);
                               return (
-                                <tr key={c.component}>
+                                <tr key={c.component} className={c.has_diff ? undefined : 'kv-ok'}>
                                   <td className="mono">
                                     <strong>{c.component}</strong>
-                                    <div className="muted" style={{ fontSize: 10.5 }}>{FW_VERSIONS_PREFIX}{c.component}</div>
                                   </td>
                                   <td>{c.has_diff ? badge(`✕ ${c.wrong_count} wrong`, 'b-bad') : badge('✓ match', 'b-ok')}</td>
                                   <td className="mono">{badge(c.usual, 'b-ok')} <span className="muted">({c.usual_count})</span></td>
@@ -988,7 +1179,17 @@ export default function DashboardView({
                   {alertBots.length === 0 ? (
                     <tr><td colSpan={5} className="empty">No matching alerts.</td></tr>
                   ) : alertBots.map((b) => (
-                    <tr key={b.id} onClick={() => setSelectedBotId(b.id)}>
+                    <tr
+                      key={b.id}
+                      tabIndex={0}
+                      onClick={() => setSelectedBotId(b.id)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          setSelectedBotId(b.id);
+                        }
+                      }}
+                    >
                       <td className="sticky-col mono"><strong>{b.id}</strong></td>
                       <td>{b.type}</td>
                       <td className="mono">{b.ip}</td>
@@ -1049,7 +1250,7 @@ export default function DashboardView({
                   className={`v2-bar-row clickable${fwComp === bar.component ? ' selected' : ''}`}
                   style={{ display: 'flex', flexDirection: 'column', alignItems: 'stretch', gap: 4, padding: '6px 8px', border: '1px solid var(--line)', borderRadius: 6 }}
                   onClick={() => setFwComp((prev) => (prev === bar.component ? '' : bar.component))}
-                  title={`Click to filter bots where ${FW_VERSIONS_PREFIX}${bar.component} differs`}
+                  title={`Click to filter bots where ${bar.component} differs`}
                 >
                   <div style={{ display: 'grid', gridTemplateColumns: '1fr 36px', alignItems: 'center', gap: 8 }}>
                     <div className="v2-bar-label mono">{bar.component}</div>
@@ -1069,21 +1270,28 @@ export default function DashboardView({
 
       <BotDetailDrawer
         bot={selectedBot}
+        fleetBots={fleet.bots}
         baselines={fleet.baselines}
         baselineName={selectedBaseline?.name}
+        collectionTzOffsetMs={fleet.collection_tz_offset_ms}
+        importsCount={imports ? imports.length : 0}
+        localThresholds={effectiveThresholds}
         onClose={() => setSelectedBotId(null)}
       />
 
       <TableSettingsDrawer
         open={settingsOpen}
         onClose={() => setSettingsOpen(false)}
-        diskThresh={effectiveDiskThresh}
-        ramThresh={effectiveRamThresh}
-        onApplyThresholds={handleApplyThresholds}
-        catalog={fleet.columns_catalog}
+        activeType={typeFilter}
+        thresholds={effectiveThresholds}
+        defaultThresholds={baselineDefaultThresholds}
+        onChangeThresholds={handleChangeThresholds}
+        onResetThresholds={handleResetThresholds}
+        catalog={catalogForType}
         visibleCols={visibleCols}
-        defaultCols={DEFAULT_VISIBLE_COLUMNS}
+        defaultCols={defaultColsForType}
         onChangeVisibleCols={handleSaveCols}
+        baselineCheckedFw={baselineCheckedFw}
       />
     </div>
   );

@@ -6,7 +6,7 @@ import { FleetTabs, Tiles, BotChips } from './ui';
 import { CHECK_META, analyzeFleetV2 } from '@/lib/fleet-v2';
 
 export default function DiffView({ diff, fromRecords = null, toRecords = null, fromImport = null, toImport = null }) {
-  const [fleet, setFleet] = useState('ALL');
+  const [fleet, setFleet] = useState('HTM');
   const { selectedBaseline } = useBaselines();
 
   const complianceDiff = useMemo(() => {

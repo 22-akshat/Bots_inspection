@@ -4,7 +4,7 @@ import Link from 'next/link';
 import DashboardView from '@/components/DashboardView';
 import { EmptyState, Msg } from '@/components/ui';
 import { analyze } from '@/lib/analysis';
-import { buildXlsx } from '@/lib/xlsx-export';
+import { buildTypedXlsx, buildXlsx } from '@/lib/xlsx-export';
 import { downloadBlob } from '@/lib/download';
 import { useApi } from '@/lib/useApi';
 
@@ -29,7 +29,7 @@ export default function Dashboard() {
   const idx = list.findIndex((i) => String(i.id) === cur);
   const previous = idx >= 0 ? list[idx + 1] : null;
 
-  async function onExport() {
+  async function onExport(exportCtx = null) {
     setErr('');
     try {
       let diff = null;
@@ -38,8 +38,22 @@ export default function Dashboard() {
         const j = await r.json();
         if (r.ok) diff = j.diff;
       }
-      const blob = buildXlsx(model, settings.data.baselines, settings.data.extraColumns, diff);
-      downloadBlob(blob, 'Bot_Fleet_Check_' + new Date().toISOString().slice(0, 10) + '.xlsx');
+      const dateStr = new Date().toISOString().slice(0, 10);
+      if (exportCtx && exportCtx.activeType) {
+        const blob = buildTypedXlsx({
+          activeType: exportCtx.activeType,
+          visibleCols: exportCtx.visibleCols,
+          colLabels: exportCtx.colLabels,
+          bots: exportCtx.bots,
+          baselines: settings.data.baselines,
+          diff,
+          getCellText: exportCtx.getCellText,
+        });
+        downloadBlob(blob, `${exportCtx.activeType}_Bot_Fleet_Check_${dateStr}.xlsx`);
+      } else {
+        const blob = buildXlsx(model, settings.data.baselines, settings.data.extraColumns, diff);
+        downloadBlob(blob, `Bot_Fleet_Check_${dateStr}.xlsx`);
+      }
     } catch (e) {
       setErr(e.message);
     }

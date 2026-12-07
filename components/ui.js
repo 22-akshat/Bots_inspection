@@ -2,7 +2,6 @@ import Link from 'next/link';
 
 export function FleetTabs({ value, onChange, counts }) {
   const opts = [
-    ['ALL', counts ? `All (${counts.all})` : 'All'],
     ['HTM', counts ? `HTM (${counts.htm})` : 'HTM'],
     ['VTM', counts ? `VTM (${counts.vtm})` : 'VTM'],
   ];

@@ -4,9 +4,11 @@ import { useBaselines } from '@/components/BaselineContext';
 import { Msg } from '@/components/ui';
 import {
   cloneTypeBaseline,
+  createBlankTypeBaseline,
   diffBaselineSnapshots,
   proposeBaselineFromFleet,
 } from '@/lib/baselines';
+import { buildFwBaselineContext, isColumnApplicableToType } from '@/lib/column-meta';
 import { FW_VERSIONS_PREFIX, HTM_SPEED_COL, VTM_SPEED_COL, wantedSet } from '@/lib/constants';
 import { downloadBlob } from '@/lib/download';
 import { readColumnNames } from '@/lib/parse';
@@ -21,6 +23,65 @@ const SUGGEST = [
 const BUILTIN_SET = wantedSet([]);
 const isBuiltin = (name) => BUILTIN_SET.has(name) || name.startsWith('app_') || name.startsWith('fw.PTS.basic_info.versions.');
 const PAGE_SIZE = 100;
+const LS_HELP_DISMISSED = 'bfc_settings_help_dismissed_v1';
+const IPV4_RE = /^(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)$/;
+
+function validateNumberStr(str, { min = 0, max = Infinity, allowEmpty = true } = {}) {
+  const s = String(str ?? '').trim();
+  if (!s) return allowEmpty ? '' : 'Enter a number';
+  const n = Number(s);
+  if (!Number.isFinite(n)) return 'Must be a valid number';
+  if (n < min) return `Must be at least ${min}`;
+  if (n > max) return `Must be ${max} or less`;
+  return '';
+}
+
+function validateIpStr(str) {
+  const s = String(str ?? '').trim();
+  if (!s) return '';
+  if (!IPV4_RE.test(s)) return 'Enter a valid IPv4 address (e.g. 10.70.0.76)';
+  return '';
+}
+
+function InfoTip({ text, label = 'Show raw field key' }) {
+  if (!text) return null;
+  return (
+    <span className="bs-info-wrap">
+      <button
+        type="button"
+        className="bs-info-btn"
+        aria-label={`${label}: ${text}`}
+        title={text}
+      >
+        i
+      </button>
+      <span className="bs-info-pop mono" role="tooltip">{text}</span>
+    </span>
+  );
+}
+
+function FleetHint({ value, count, total, currentValue, unit = '', onUse, fallbackText = '' }) {
+  if (!value) {
+    return fallbackText ? <div className="bs-hint">{fallbackText}</div> : null;
+  }
+  const matches = String(currentValue ?? '').trim() === String(value).trim();
+  const unitSuffix = unit ? ` ${unit}` : '';
+  return (
+    <div className="bs-hint">
+      <span>
+        Fleet usual: <strong className="mono bs-wrap-any">{value}{unitSuffix}</strong>
+        {total > 0 ? <span className="bs-tabnums"> ({count} of {total} bots)</span> : null}
+      </span>
+      {!matches && onUse ? (
+        <button type="button" className="bs-use-btn" onClick={() => onUse(value)}>
+          Use
+        </button>
+      ) : matches ? (
+        <span className="bs-matches-tag">Matches fleet</span>
+      ) : null}
+    </div>
+  );
+}
 
 export default function Settings() {
   const s = useApi('/api/settings?includeColumns=1');
@@ -33,13 +94,37 @@ export default function Settings() {
   const [editVtm, setEditVtm] = useState(null);
   const [editTab, setEditTab] = useState('HTM');
   const [saveNote, setSaveNote] = useState('');
-  const [support, setSupport] = useState(null);
-  const [newComp, setNewComp] = useState('');
-  const [fwSearch, setFwSearch] = useState('');
-  const [verA, setVerA] = useState('');
-  const [verB, setVerB] = useState('');
   const [savingBase, setSavingBase] = useState(false);
 
+  // Menu & inline action state
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [menuMode, setMenuMode] = useState('list'); // 'list' | 'new' | 'rename' | 'delete'
+  const [menuInput, setMenuInput] = useState('');
+  const menuRef = useRef(null);
+
+  // First-time help banner
+  const [helpDismissed, setHelpDismissed] = useState(true);
+
+  // Speed tolerance reveal & numeric drafts for smooth typing + validation
+  const [showTolerance, setShowTolerance] = useState({ HTM: false, VTM: false });
+  const [drafts, setDrafts] = useState({
+    speed: '',
+    tolerance: '0',
+    timeTol: '60',
+    diskPct: '85',
+    ramPct: '85',
+  });
+
+  // Firmware table controls
+  const [fwSearch, setFwSearch] = useState('');
+  const [fwFilter, setFwFilter] = useState('all'); // 'all' | 'differs' | 'ignored'
+  const [showAddComp, setShowAddComp] = useState(false);
+  const [newComp, setNewComp] = useState('');
+  const prevFwVerRef = useRef({});
+
+  // History diff & Extra Excel columns
+  const [verA, setVerA] = useState('');
+  const [verB, setVerB] = useState('');
   const fileRef = useRef(null);
   const importJsonRef = useRef(null);
   const [extra, setExtra] = useState('');
@@ -49,6 +134,14 @@ export default function Settings() {
   const [limit, setLimit] = useState(PAGE_SIZE);
   const [scanning, setScanning] = useState(false);
   const [msg, setMsg] = useState(null);
+
+  useEffect(() => {
+    try {
+      setHelpDismissed(localStorage.getItem(LS_HELP_DISMISSED) === '1');
+    } catch {
+      setHelpDismissed(false);
+    }
+  }, []);
 
   useEffect(() => {
     if (!store.items.length) return;
@@ -62,12 +155,17 @@ export default function Settings() {
     [store, editId]
   );
 
+  // Reset form state when baseline changes
   useEffect(() => {
     if (!currentBaseline) return;
     setEditName(currentBaseline.name);
     setEditHtm(cloneTypeBaseline(currentBaseline.htm, 'HTM'));
     setEditVtm(cloneTypeBaseline(currentBaseline.vtm, 'VTM'));
-    setSupport(null);
+    setShowTolerance({
+      HTM: Number(currentBaseline.htm?.speed?.tolerance || 0) !== 0,
+      VTM: Number(currentBaseline.vtm?.speed?.tolerance || 0) !== 0,
+    });
+    prevFwVerRef.current = {};
     const hist = currentBaseline.history || [];
     if (hist.length >= 2) {
       setVerA(String(hist[hist.length - 2].version));
@@ -78,11 +176,177 @@ export default function Settings() {
     }
   }, [currentBaseline]);
 
+  // Sync drafts whenever active type tab or edited config resets
+  const activeCfg = editTab === 'HTM' ? editHtm : editVtm;
+  useEffect(() => {
+    if (!activeCfg) return;
+    setDrafts({
+      speed: String(activeCfg.speed?.primary ?? ''),
+      tolerance: String(activeCfg.speed?.tolerance ?? 0),
+      timeTol: String(activeCfg.time?.toleranceSec ?? 60),
+      diskPct: String(activeCfg.thresholds?.diskPct ?? 85),
+      ramPct: String(activeCfg.thresholds?.ramPct ?? 85),
+    });
+  }, [editTab, currentBaseline?.id, activeCfg?.speed?.primary, activeCfg?.speed?.tolerance, activeCfg?.time?.toleranceSec, activeCfg?.thresholds?.diskPct, activeCfg?.thresholds?.ramPct]);
+
   useEffect(() => {
     if (!s.data) return;
     setExtra((s.data.extraColumns || []).join('\n'));
     if (Array.isArray(s.data.excelColumns)) setExcelCols(s.data.excelColumns);
   }, [s.data]);
+
+  // Close actions menu on outside click or Escape
+  useEffect(() => {
+    if (!menuOpen) return undefined;
+    const onDown = (e) => {
+      if (menuRef.current && !menuRef.current.contains(e.target)) {
+        setMenuOpen(false);
+        setMenuMode('list');
+      }
+    };
+    const onKey = (e) => {
+      if (e.key === 'Escape') {
+        setMenuOpen(false);
+        setMenuMode('list');
+      }
+    };
+    document.addEventListener('mousedown', onDown);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onDown);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [menuOpen]);
+
+  // Always compute fleet usual values from latest snapshot so hints & status dots show immediately
+  const fleetSupport = useMemo(() => {
+    const records = latest.data?.records || [];
+    if (!records.length) return null;
+    const { support } = proposeBaselineFromFleet(records, null);
+    return support;
+  }, [latest.data]);
+
+  const dirtyChanges = useMemo(() => {
+    if (!currentBaseline || !editHtm || !editVtm) return [];
+    const diffs = diffBaselineSnapshots(
+      { htm: currentBaseline.htm, vtm: currentBaseline.vtm },
+      { htm: editHtm, vtm: editVtm }
+    );
+    if (editName !== currentBaseline.name) {
+      diffs.unshift({ type: 'Baseline', field: 'Name', from: currentBaseline.name, to: editName });
+    }
+    return diffs;
+  }, [currentBaseline, editHtm, editVtm, editName]);
+
+  const dirtyCount = dirtyChanges.length;
+
+  // Warn before closing tab or navigating away with unsaved changes
+  useEffect(() => {
+    if (dirtyCount === 0) return undefined;
+    const onBeforeUnload = (e) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    const onLinkClick = (e) => {
+      const anchor = e.target?.closest?.('a[href]');
+      if (!anchor) return;
+      const href = anchor.getAttribute('href');
+      if (!href || href.startsWith('#') || anchor.target === '_blank') return;
+      if (!window.confirm('You have unsaved baseline changes. Leave without saving?')) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    document.addEventListener('click', onLinkClick, true);
+    return () => {
+      window.removeEventListener('beforeunload', onBeforeUnload);
+      document.removeEventListener('click', onLinkClick, true);
+    };
+  }, [dirtyCount]);
+
+  const setActiveCfg = (updater) => {
+    if (editTab === 'HTM') setEditHtm((prev) => updater(prev));
+    else setEditVtm((prev) => updater(prev));
+  };
+
+  const typSup = fleetSupport?.[editTab] || null;
+
+  const fwBaselineCtx = useMemo(
+    () => buildFwBaselineContext(editHtm?.fwVersions, editVtm?.fwVersions),
+    [editHtm?.fwVersions, editVtm?.fwVersions]
+  );
+
+  const allTypeFwEntries = useMemo(() => {
+    if (!activeCfg) return [];
+    const entries = Object.entries(activeCfg.fwVersions || {});
+    return entries
+      .filter(([comp]) => {
+        if (typSup?.fw && typSup.fw[comp]) return true;
+        return isColumnApplicableToType(FW_VERSIONS_PREFIX + comp, editTab, fwBaselineCtx);
+      })
+      .sort((a, b) => a[0].localeCompare(b[0]))
+      .map(([comp, ver]) => {
+        const fs = typSup?.fw?.[comp] || null;
+        const fleetVal = fs?.value || '';
+        const normVer = String(ver ?? '').trim();
+        const mode = normVer.toLowerCase() === 'ignore'
+          ? 'ignore'
+          : (normVer.toLowerCase() === 'absent' ? 'absent' : 'version');
+        const matchesFleet = mode === 'version' && Boolean(fleetVal) && fleetVal !== 'absent' && normVer === fleetVal;
+        const differsFromFleet = mode === 'version' && Boolean(fleetVal) && normVer !== fleetVal;
+        const statusDot = mode === 'ignore' || mode === 'absent'
+          ? 'grey'
+          : (matchesFleet ? 'green' : (differsFromFleet ? 'amber' : 'grey'));
+        return { comp, ver: normVer, fs, fleetVal, mode, differsFromFleet, statusDot };
+      });
+  }, [activeCfg, typSup, editTab, fwBaselineCtx]);
+
+  const fwCounts = useMemo(() => {
+    let differs = 0;
+    let ignored = 0;
+    for (const row of allTypeFwEntries) {
+      if (row.differsFromFleet) differs++;
+      if (row.mode === 'ignore') ignored++;
+    }
+    return { all: allTypeFwEntries.length, differs, ignored };
+  }, [allTypeFwEntries]);
+
+  const visibleFwRows = useMemo(() => {
+    const q = fwSearch.trim().toLowerCase();
+    return allTypeFwEntries.filter((row) => {
+      if (fwFilter === 'differs' && !row.differsFromFleet) return false;
+      if (fwFilter === 'ignored' && row.mode !== 'ignore') return false;
+      if (q && !row.comp.toLowerCase().includes(q)) return false;
+      return true;
+    });
+  }, [allTypeFwEntries, fwSearch, fwFilter]);
+
+  const versionDiff = useMemo(() => {
+    const hist = currentBaseline?.history || [];
+    const a = hist.find((h) => String(h.version) === verA);
+    const b = hist.find((h) => String(h.version) === verB);
+    if (!a || !b || verA === verB) return [];
+    return diffBaselineSnapshots(a, b);
+  }, [currentBaseline, verA, verB]);
+
+  const selectedList = useMemo(() => extra.split('\n').map((x) => x.trim()).filter(Boolean), [extra]);
+  const selectedSet = useMemo(() => new Set(selectedList), [selectedList]);
+  const toggleCol = (name) => {
+    const next = selectedSet.has(name) ? selectedList.filter((x) => x !== name) : [...selectedList, name];
+    setExtra(next.join('\n'));
+  };
+  const builtinCount = useMemo(() => excelCols.filter((c) => isBuiltin(c)).length, [excelCols]);
+  const filteredCols = useMemo(() => {
+    const q = colSearch.trim().toLowerCase();
+    return excelCols.filter((name) => {
+      if (colFilter === 'SELECTED' && !selectedSet.has(name)) return false;
+      if (colFilter === 'BUILTIN' && !isBuiltin(name)) return false;
+      if (q && !name.toLowerCase().includes(q)) return false;
+      return true;
+    });
+  }, [excelCols, colSearch, colFilter, selectedSet]);
+  const shownCols = filteredCols.slice(0, limit);
 
   async function runBaselineAction(payload, okText) {
     setMsg(null);
@@ -106,11 +370,23 @@ export default function Settings() {
       setMsg({ kind: 'err', text: 'No imported snapshot found yet. Import a bot_details_fetch.xlsx file first.' });
       return;
     }
-    const { proposal, support: sup } = proposeBaselineFromFleet(records, { htm: editHtm, vtm: editVtm });
+    const { proposal } = proposeBaselineFromFleet(records, { htm: editHtm, vtm: editVtm });
     setEditHtm(proposal.htm);
     setEditVtm(proposal.vtm);
-    setSupport(sup);
-    setMsg({ kind: 'ok', text: `Proposed baseline values from ${records.length} bots (editable below). Click "Save baseline" to apply.` });
+    setMsg({ kind: 'ok', text: `Filled proposed values from ${records.length} bots. Review below and click "Save baseline".` });
+  }
+
+  function onDiscardChanges() {
+    if (!currentBaseline) return;
+    setEditName(currentBaseline.name);
+    setEditHtm(cloneTypeBaseline(currentBaseline.htm, 'HTM'));
+    setEditVtm(cloneTypeBaseline(currentBaseline.vtm, 'VTM'));
+    setShowTolerance({
+      HTM: Number(currentBaseline.htm?.speed?.tolerance || 0) !== 0,
+      VTM: Number(currentBaseline.vtm?.speed?.tolerance || 0) !== 0,
+    });
+    setSaveNote('');
+    setMsg(null);
   }
 
   function onExportJson() {
@@ -124,10 +400,14 @@ export default function Settings() {
     const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
     const safe = (editName || 'baseline').toLowerCase().replace(/[^a-z0-9_-]+/g, '-');
     downloadBlob(blob, `${safe}.json`);
+    setMenuOpen(false);
+    setMenuMode('list');
   }
 
   async function onImportJson(file) {
     if (!file) return;
+    setMenuOpen(false);
+    setMenuMode('list');
     try {
       const text = await file.text();
       const parsed = JSON.parse(text);
@@ -175,66 +455,318 @@ export default function Settings() {
     }
   }
 
-  const activeCfg = editTab === 'HTM' ? editHtm : editVtm;
-  const setActiveCfg = (updater) => {
-    if (editTab === 'HTM') setEditHtm((prev) => updater(prev));
-    else setEditVtm((prev) => updater(prev));
-  };
-  const typSup = support?.[editTab] || null;
+  function handleDismissHelp() {
+    setHelpDismissed(true);
+    try {
+      localStorage.setItem(LS_HELP_DISMISSED, '1');
+    } catch {}
+  }
 
-  const fwEntries = useMemo(() => {
-    if (!activeCfg) return [];
-    const q = fwSearch.trim().toLowerCase();
-    return Object.entries(activeCfg.fwVersions || {})
-      .filter(([comp]) => !q || comp.toLowerCase().includes(q) || (FW_VERSIONS_PREFIX + comp).toLowerCase().includes(q))
-      .sort((a, b) => a[0].localeCompare(b[0]));
-  }, [activeCfg, fwSearch]);
+  function handleSetFwMode(comp, curVer, nextMode) {
+    if (nextMode === 'ignore') {
+      if (curVer && curVer !== 'ignore' && curVer !== 'absent') {
+        prevFwVerRef.current[comp] = curVer;
+      }
+      setActiveCfg((p) => ({ ...p, fwVersions: { ...p.fwVersions, [comp]: 'ignore' } }));
+    } else if (nextMode === 'absent') {
+      if (curVer && curVer !== 'ignore' && curVer !== 'absent') {
+        prevFwVerRef.current[comp] = curVer;
+      }
+      setActiveCfg((p) => ({ ...p, fwVersions: { ...p.fwVersions, [comp]: 'absent' } }));
+    } else {
+      const restored = prevFwVerRef.current[comp];
+      const fleetVal = typSup?.fw?.[comp]?.value;
+      const nextVal = restored || (fleetVal && fleetVal !== 'absent' ? fleetVal : '');
+      setActiveCfg((p) => ({ ...p, fwVersions: { ...p.fwVersions, [comp]: nextVal } }));
+    }
+  }
 
-  const versionDiff = useMemo(() => {
-    const hist = currentBaseline?.history || [];
-    const a = hist.find((h) => String(h.version) === verA);
-    const b = hist.find((h) => String(h.version) === verB);
-    if (!a || !b || verA === verB) return [];
-    return diffBaselineSnapshots(a, b);
-  }, [currentBaseline, verA, verB]);
-
-  const selectedList = useMemo(() => extra.split('\n').map((x) => x.trim()).filter(Boolean), [extra]);
-  const selectedSet = useMemo(() => new Set(selectedList), [selectedList]);
-  const toggleCol = (name) => {
-    const next = selectedSet.has(name) ? selectedList.filter((x) => x !== name) : [...selectedList, name];
-    setExtra(next.join('\n'));
-  };
-  const builtinCount = useMemo(() => excelCols.filter((c) => isBuiltin(c)).length, [excelCols]);
-  const filteredCols = useMemo(() => {
-    const q = colSearch.trim().toLowerCase();
-    return excelCols.filter((name) => {
-      if (colFilter === 'SELECTED' && !selectedSet.has(name)) return false;
-      if (colFilter === 'BUILTIN' && !isBuiltin(name)) return false;
-      if (q && !name.toLowerCase().includes(q)) return false;
-      return true;
+  function handleSetAllFwToFleet() {
+    if (!typSup?.fw) return;
+    setActiveCfg((p) => {
+      const next = { ...p.fwVersions };
+      for (const row of allTypeFwEntries) {
+        const fv = row.fs?.value;
+        if (fv && fv !== 'absent') next[row.comp] = fv;
+        else if (fv === 'absent') next[row.comp] = 'ignore';
+      }
+      return { ...p, fwVersions: next };
     });
-  }, [excelCols, colSearch, colFilter, selectedSet]);
-  const shownCols = filteredCols.slice(0, limit);
+  }
+
+  function handleResetFw() {
+    if (!currentBaseline) return;
+    const saved = cloneTypeBaseline(currentBaseline[editTab.toLowerCase()], editTab);
+    setActiveCfg((p) => ({ ...p, fwVersions: saved.fwVersions }));
+  }
 
   if (s.error) return <Msg kind="err">{s.error}</Msg>;
-  if ((s.loading && !s.data) || !editHtm || !editVtm) return <p className="muted">Loading…</p>;
+  if ((s.loading && !s.data) || !editHtm || !editVtm || !activeCfg) return <p className="muted">Loading…</p>;
 
   const isActive = currentBaseline && currentBaseline.id === store.activeId;
   const primarySpeedCol = editTab === 'HTM' ? HTM_SPEED_COL : VTM_SPEED_COL;
 
+  const isEmptyBaseline =
+    !activeCfg.vdaVersion &&
+    !activeCfg.speed.primary &&
+    !activeCfg.map.expectedMd5 &&
+    Object.keys(activeCfg.fwVersions || {}).length === 0;
+
+  // Inline validations
+  const speedErr = validateNumberStr(drafts.speed, { min: 0, allowEmpty: true });
+  const tolErr = validateNumberStr(drafts.tolerance, { min: 0, allowEmpty: false });
+  const timeTolErr = validateNumberStr(drafts.timeTol, { min: 0, allowEmpty: false });
+  const diskErr = validateNumberStr(drafts.diskPct, { min: 1, max: 100, allowEmpty: false });
+  const ramErr = validateNumberStr(drafts.ramPct, { min: 1, max: 100, allowEmpty: false });
+  const plcIpErr = validateIpStr(activeCfg.plc.expectedIp);
+  const hasValidationErrors = Boolean(speedErr || tolErr || timeTolErr || diskErr || ramErr || plcIpErr);
+
+  const visibleExtras = (activeCfg.speed.extras || []).filter(
+    (ex) => !ex.column || isColumnApplicableToType(ex.column, editTab, fwBaselineCtx)
+  );
+
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-      <header className="v2-card" style={{ padding: '14px 16px', display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
-        <div>
-          <h1>Baselines &amp; Settings</h1>
-          <p className="muted">Define expected VDA, FW, speed, time, PLC, map, and disk/RAM values per bot type. All pages compare against the Active baseline.</p>
+    <div className="bs-page">
+      {/* 1. TOP BAR (one row) */}
+      <header className="v2-card bs-topbar">
+        <div className="bs-topbar-left">
+          <label className="bs-select-label">
+            <span>Editing baseline:</span>
+            <select
+              value={currentBaseline?.id || ''}
+              onChange={(e) => {
+                if (dirtyCount > 0 && !window.confirm('Discard unsaved changes and switch baseline?')) return;
+                setEditId(e.target.value);
+              }}
+              aria-label="Editing baseline"
+            >
+              {store.items.map((b) => (
+                <option key={b.id} value={b.id}>{b.name}</option>
+              ))}
+            </select>
+          </label>
+          {isActive ? (
+            <span className="v2-badge b-ok">Active</span>
+          ) : (
+            <button
+              type="button"
+              className="small"
+              disabled={savingBase}
+              onClick={() => runBaselineAction({ action: 'activate', id: currentBaseline.id }, `Marked "${currentBaseline.name}" as Active.`)}
+            >
+              Set active
+            </button>
+          )}
+          <div className="v2-seg" role="tablist" aria-label="Bot type">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={editTab === 'HTM'}
+              className={editTab === 'HTM' ? 'active' : ''}
+              onClick={() => setEditTab('HTM')}
+            >
+              HTM
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={editTab === 'VTM'}
+              className={editTab === 'VTM' ? 'active' : ''}
+              onClick={() => setEditTab('VTM')}
+            >
+              VTM
+            </button>
+          </div>
         </div>
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-          <button type="button" onClick={onFillFromFleet} disabled={latest.loading}>
-            Fill from fleet{latest.data?.records?.length ? ` (${latest.data.records.length} bots)` : ''}
+
+        <div className="bs-topbar-right">
+          <button
+            type="button"
+            className="primary"
+            onClick={onFillFromFleet}
+            disabled={latest.loading || savingBase}
+          >
+            Fill from fleet{latest.data?.records?.length ? ` (${latest.data.records.length})` : ''}
           </button>
-          <button type="button" onClick={onExportJson}>Export JSON</button>
-          <button type="button" onClick={() => importJsonRef.current && importJsonRef.current.click()}>Import JSON</button>
+
+          <div className="bs-menu-wrap" ref={menuRef}>
+            <button
+              type="button"
+              className="bs-more-btn"
+              aria-label="Baseline actions"
+              aria-haspopup="menu"
+              aria-expanded={menuOpen}
+              onClick={() => {
+                setMenuOpen((o) => !o);
+                setMenuMode('list');
+              }}
+            >
+              &hellip;
+            </button>
+
+            {menuOpen ? (
+              <div className="bs-menu" role="menu">
+                {menuMode === 'list' ? (
+                  <>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="bs-menu-item"
+                      onClick={() => {
+                        setMenuInput(`Baseline ${store.items.length + 1}.0`);
+                        setMenuMode('new');
+                      }}
+                    >
+                      New empty baseline
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="bs-menu-item"
+                      disabled={savingBase}
+                      onClick={async () => {
+                        setMenuOpen(false);
+                        const next = await runBaselineAction(
+                          { action: 'duplicate', id: currentBaseline.id },
+                          `Duplicated "${currentBaseline.name}".`
+                        );
+                        if (next && next.items.length) setEditId(next.items[next.items.length - 1].id);
+                      }}
+                    >
+                      Duplicate
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="bs-menu-item"
+                      onClick={() => {
+                        setMenuInput(editName);
+                        setMenuMode('rename');
+                      }}
+                    >
+                      Rename
+                    </button>
+                    <div className="bs-menu-sep" />
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="bs-menu-item"
+                      onClick={onExportJson}
+                    >
+                      Export JSON
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="bs-menu-item"
+                      onClick={() => importJsonRef.current && importJsonRef.current.click()}
+                    >
+                      Import JSON
+                    </button>
+                    <div className="bs-menu-sep" />
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="bs-menu-item danger"
+                      disabled={savingBase || store.items.length <= 1}
+                      onClick={() => setMenuMode('delete')}
+                    >
+                      Delete
+                    </button>
+                  </>
+                ) : null}
+
+                {menuMode === 'new' ? (
+                  <form
+                    className="bs-menu-form"
+                    onSubmit={async (e) => {
+                      e.preventDefault();
+                      const name = menuInput.trim();
+                      if (!name) return;
+                      setMenuOpen(false);
+                      setMenuMode('list');
+                      const blank = createBlankTypeBaseline();
+                      const next = await runBaselineAction(
+                        { action: 'create', name, htm: blank, vtm: blank },
+                        `Created empty baseline "${name}".`
+                      );
+                      if (next && next.items.length) setEditId(next.items[next.items.length - 1].id);
+                    }}
+                  >
+                    <label className="bs-menu-form-label" htmlFor="bs-new-name">New baseline name</label>
+                    <input
+                      id="bs-new-name"
+                      type="text"
+                      value={menuInput}
+                      onChange={(e) => setMenuInput(e.target.value)}
+                      autoFocus
+                    />
+                    <div className="bs-menu-form-btns">
+                      <button type="button" className="small" onClick={() => setMenuMode('list')}>Cancel</button>
+                      <button type="submit" className="small primary" disabled={!menuInput.trim() || savingBase}>Create</button>
+                    </div>
+                  </form>
+                ) : null}
+
+                {menuMode === 'rename' ? (
+                  <form
+                    className="bs-menu-form"
+                    onSubmit={async (e) => {
+                      e.preventDefault();
+                      const name = menuInput.trim();
+                      if (!name) return;
+                      setMenuOpen(false);
+                      setMenuMode('list');
+                      await runBaselineAction(
+                        { action: 'rename', id: currentBaseline.id, name },
+                        `Renamed baseline to "${name}".`
+                      );
+                    }}
+                  >
+                    <label className="bs-menu-form-label" htmlFor="bs-ren-name">Rename baseline</label>
+                    <input
+                      id="bs-ren-name"
+                      type="text"
+                      value={menuInput}
+                      onChange={(e) => setMenuInput(e.target.value)}
+                      autoFocus
+                    />
+                    <div className="bs-menu-form-btns">
+                      <button type="button" className="small" onClick={() => setMenuMode('list')}>Cancel</button>
+                      <button type="submit" className="small primary" disabled={!menuInput.trim() || savingBase}>Rename</button>
+                    </div>
+                  </form>
+                ) : null}
+
+                {menuMode === 'delete' ? (
+                  <div className="bs-menu-form">
+                    <div className="bs-menu-confirm-txt">
+                      Delete <strong>{currentBaseline.name}</strong>? This cannot be undone.
+                    </div>
+                    <div className="bs-menu-form-btns">
+                      <button type="button" className="small" onClick={() => setMenuMode('list')}>Cancel</button>
+                      <button
+                        type="button"
+                        className="small danger"
+                        disabled={savingBase}
+                        onClick={async () => {
+                          setMenuOpen(false);
+                          setMenuMode('list');
+                          await runBaselineAction(
+                            { action: 'delete', id: currentBaseline.id },
+                            `Deleted "${currentBaseline.name}".`
+                          );
+                        }}
+                      >
+                        Confirm delete
+                      </button>
+                    </div>
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
+          </div>
+
           <input
             ref={importJsonRef}
             type="file"
@@ -247,271 +779,554 @@ export default function Settings() {
 
       <Msg kind={msg && msg.kind}>{msg && msg.text}</Msg>
 
-      {/* Baseline Manager */}
-      <section className="v2-card" style={{ padding: 14, display: 'flex', flexDirection: 'column', gap: 12 }}>
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'center', justifyContent: 'space-between' }}>
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
-            <label className="v2-chk">
-              <span>Editing baseline</span>
-              <select value={currentBaseline?.id || ''} onChange={(e) => setEditId(e.target.value)} aria-label="Select baseline to edit">
-                {store.items.map((b) => (
-                  <option key={b.id} value={b.id}>
-                    {b.name}{b.id === store.activeId ? ' (Active)' : ''}
-                  </option>
-                ))}
-              </select>
-            </label>
-            {isActive
-              ? <span className="v2-badge b-ok">Active baseline</span>
-              : (
-                <button
-                  type="button"
-                  className="small primary"
-                  disabled={savingBase}
-                  onClick={() => runBaselineAction({ action: 'activate', id: currentBaseline.id }, `Marked "${currentBaseline.name}" as Active.`)}
-                >
-                  Set as Active
-                </button>
-              )}
+      {/* 7. FIRST-TIME HELP */}
+      {isEmptyBaseline && !helpDismissed ? (
+        <div className="bs-help-banner" role="region" aria-label="Quick setup guide">
+          <div className="bs-help-steps">
+            <span className="bs-help-step"><strong>1</strong> Click <strong>Fill from fleet</strong></span>
+            <span className="bs-help-arrow" aria-hidden="true">&rarr;</span>
+            <span className="bs-help-step"><strong>2</strong> Fix anything that is wrong</span>
+            <span className="bs-help-arrow" aria-hidden="true">&rarr;</span>
+            <span className="bs-help-step"><strong>3</strong> Save baseline</span>
           </div>
+          <button type="button" className="small bs-dismiss-btn" onClick={handleDismissHelp}>
+            Dismiss
+          </button>
+        </div>
+      ) : null}
 
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-            <button
-              type="button"
-              className="small"
-              disabled={savingBase}
-              onClick={async () => {
-                const name = window.prompt('New baseline name:', `Baseline ${store.items.length + 1}.0`);
-                if (!name) return;
-                const next = await runBaselineAction({ action: 'create', name, htm: editHtm, vtm: editVtm }, `Created baseline "${name}".`);
-                if (next && next.items.length) setEditId(next.items[next.items.length - 1].id);
-              }}
-            >
-              New
-            </button>
-            <button
-              type="button"
-              className="small"
-              disabled={savingBase}
-              onClick={async () => {
-                const next = await runBaselineAction({ action: 'duplicate', id: currentBaseline.id }, `Duplicated "${currentBaseline.name}".`);
-                if (next && next.items.length) setEditId(next.items[next.items.length - 1].id);
-              }}
-            >
-              Duplicate
-            </button>
-            <button
-              type="button"
-              className="small"
-              disabled={savingBase}
-              onClick={async () => {
-                const name = window.prompt('Rename baseline:', editName);
-                if (!name || !name.trim()) return;
-                await runBaselineAction({ action: 'rename', id: currentBaseline.id, name: name.trim() }, `Renamed to "${name.trim()}".`);
-              }}
-            >
-              Rename
-            </button>
-            <button
-              type="button"
-              className="small danger"
-              disabled={savingBase || store.items.length <= 1}
-              onClick={async () => {
-                if (!window.confirm(`Delete baseline "${currentBaseline.name}"?`)) return;
-                await runBaselineAction({ action: 'delete', id: currentBaseline.id }, `Deleted "${currentBaseline.name}".`);
-              }}
-            >
-              Delete
-            </button>
-          </div>
+      {/* 2a. FIRMWARE VERSIONS */}
+      <section className="v2-card bs-card" aria-labelledby="bs-sec-fw">
+        <div className="bs-card-head">
+          <h2 id="bs-sec-fw" className="bs-card-title">{editTab} Firmware versions</h2>
+          <p className="bs-card-desc">Which version each component should run.</p>
         </div>
 
-        {/* HTM / VTM switcher */}
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'center', justifyContent: 'space-between', borderTop: '1px solid var(--line)', paddingTop: 10 }}>
-          <div className="v2-seg" role="tablist" aria-label="Bot type baseline">
-            <button type="button" className={editTab === 'HTM' ? 'active' : ''} onClick={() => setEditTab('HTM')}>
-              HTM Baseline {support?.HTM ? `(${support.HTM.reachableBots}/${support.HTM.totalBots} reachable)` : ''}
-            </button>
-            <button type="button" className={editTab === 'VTM' ? 'active' : ''} onClick={() => setEditTab('VTM')}>
-              VTM Baseline {support?.VTM ? `(${support.VTM.reachableBots}/${support.VTM.totalBots} reachable)` : ''}
-            </button>
-          </div>
-
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
-            <input
-              type="text"
-              value={saveNote}
-              onChange={(e) => setSaveNote(e.target.value)}
-              placeholder="Version note (optional)..."
-              style={{ minWidth: 200 }}
-              aria-label="Baseline version note"
-            />
-            <button
-              type="button"
-              className="primary"
-              disabled={savingBase}
-              onClick={() => runBaselineAction(
-                { action: 'update', id: currentBaseline.id, name: editName, htm: editHtm, vtm: editVtm, note: saveNote },
-                `Saved baseline "${editName}".`
-              ).then((ok) => { if (ok) setSaveNote(''); })}
-            >
-              {savingBase ? 'Saving…' : 'Save baseline'}
-            </button>
-          </div>
-        </div>
-
-        {/* Core fields for active type (HTM or VTM) */}
-        <div className="kv-box">
-          <div className="kv-head">{editTab} — Version, Speed, Time, PLC, Map &amp; Thresholds</div>
-          <div className="kv-grid">
-              <div className="kv-k">
-                <div>VDA version</div>
-                <div className="mono muted" style={{ fontSize: 10.5, fontWeight: 400 }}>vda_version</div>
+        <div className="bs-card-body">
+          {/* VDA version field */}
+          <div className="bs-field-grid">
+            <div className="bs-field">
+              <div className="bs-field-label-row">
+                <label htmlFor="bs-vda-input" className="bs-field-label">VDA version</label>
+                <InfoTip text="vda_version" />
               </div>
-              <div className="kv-v" style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}>
+              <div className="bs-input-row">
                 <input
+                  id="bs-vda-input"
                   type="text"
+                  className="mono"
                   value={activeCfg.vdaVersion}
                   onChange={(e) => setActiveCfg((p) => ({ ...p, vdaVersion: e.target.value }))}
-                  placeholder="e.g. v3.24.1_1 (blank = fleet usual)"
-                  style={{ flex: 1, minWidth: 160 }}
+                  placeholder={typSup?.vda?.value || 'Not set'}
                 />
-                {typSup?.vda?.total ? <span className="v2-badge b-neu">{typSup.vda.count}/{typSup.vda.total} bots</span> : null}
               </div>
+              <FleetHint
+                value={typSup?.vda?.value}
+                count={typSup?.vda?.count || 0}
+                total={typSup?.vda?.total || 0}
+                currentValue={activeCfg.vdaVersion}
+                onUse={(val) => setActiveCfg((p) => ({ ...p, vdaVersion: val }))}
+                fallbackText="Leave blank to compare against the fleet majority."
+              />
+            </div>
+          </div>
 
-              <div className="kv-k" title={primarySpeedCol}>
-                <div>BOOTS forward speed (m/s)</div>
-                <div className="mono muted" style={{ fontSize: 10, fontWeight: 400, wordBreak: 'break-all' }}>{primarySpeedCol}</div>
-              </div>
-              <div className="kv-v" style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}>
+          {/* Firmware table toolbar */}
+          <div className="bs-fw-toolbar">
+            <input
+              type="search"
+              value={fwSearch}
+              onChange={(e) => setFwSearch(e.target.value)}
+              placeholder="Search components..."
+              aria-label="Search firmware components"
+              className="bs-fw-search"
+            />
+            <div className="bs-filter-chips" role="group" aria-label="Filter firmware rows">
+              <button
+                type="button"
+                className={`bs-chip${fwFilter === 'all' ? ' active' : ''}`}
+                onClick={() => setFwFilter('all')}
+              >
+                All <span className="bs-tabnums">({fwCounts.all})</span>
+              </button>
+              <button
+                type="button"
+                className={`bs-chip${fwFilter === 'differs' ? ' active' : ''}`}
+                onClick={() => setFwFilter('differs')}
+              >
+                Differs from fleet <span className="bs-tabnums">({fwCounts.differs})</span>
+              </button>
+              <button
+                type="button"
+                className={`bs-chip${fwFilter === 'ignored' ? ' active' : ''}`}
+                onClick={() => setFwFilter('ignored')}
+              >
+                Ignored <span className="bs-tabnums">({fwCounts.ignored})</span>
+              </button>
+            </div>
+            <div className="bs-fw-bulk">
+              <button
+                type="button"
+                className="small"
+                disabled={!typSup?.fw || allTypeFwEntries.length === 0}
+                onClick={handleSetAllFwToFleet}
+              >
+                Set all to fleet usual
+              </button>
+              <button
+                type="button"
+                className="small"
+                onClick={handleResetFw}
+              >
+                Reset
+              </button>
+            </div>
+          </div>
+
+          {/* Firmware table (no inner scroll box!) */}
+          {allTypeFwEntries.length === 0 ? (
+            <div className="bs-empty-box">
+              No firmware components configured for {editTab} yet. Click <strong>Fill from fleet</strong> above or add one below.
+            </div>
+          ) : (
+            <div className="bs-fw-table-wrap">
+              <table className="bs-fw-table">
+                <thead>
+                  <tr>
+                    <th style={{ width: 28 }} aria-label="Status" />
+                    <th>Component</th>
+                    <th>Expected version</th>
+                    <th>Fleet usual</th>
+                    <th>Mode</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {visibleFwRows.length === 0 ? (
+                    <tr>
+                      <td colSpan={5} className="empty">No matching components.</td>
+                    </tr>
+                  ) : visibleFwRows.map(({ comp, ver, fs, fleetVal, mode, statusDot }) => {
+                    const dotLabel = statusDot === 'green'
+                      ? 'Matches fleet usual'
+                      : (statusDot === 'amber' ? 'Differs from fleet usual' : 'Ignored or absent');
+                    return (
+                      <tr key={comp}>
+                        <td>
+                          <span
+                            className={`bs-dot bs-dot-${statusDot}`}
+                            title={dotLabel}
+                            aria-label={dotLabel}
+                          />
+                        </td>
+                        <td className="bs-fw-comp-cell">
+                          <span className="mono bold bs-wrap-any">{comp}</span>
+                          <InfoTip text={`${FW_VERSIONS_PREFIX}${comp}`} />
+                        </td>
+                        <td>
+                          {mode === 'version' ? (
+                            <input
+                              type="text"
+                              className="mono bs-fw-ver-input"
+                              value={ver}
+                              placeholder={fleetVal && fleetVal !== 'absent' ? fleetVal : 'Enter version...'}
+                              onChange={(e) => setActiveCfg((p) => ({
+                                ...p,
+                                fwVersions: { ...p.fwVersions, [comp]: e.target.value },
+                              }))}
+                              aria-label={`Expected version for ${comp}`}
+                            />
+                          ) : (
+                            <span className="bs-fw-mode-note">
+                              {mode === 'ignore' ? 'Ignored (not checked)' : 'Must not be installed'}
+                            </span>
+                          )}
+                        </td>
+                        <td className="bs-fw-fleet-cell">
+                          {fs ? (
+                            <div className="bs-fw-fleet-val">
+                              <span className="mono bs-wrap-any">{fleetVal}</span>
+                              <span className="bs-tabnums muted">({fs.count}/{fs.total})</span>
+                            </div>
+                          ) : (
+                            <span className="muted">—</span>
+                          )}
+                        </td>
+                        <td>
+                          <div className="v2-seg bs-row-seg" role="group" aria-label={`Check mode for ${comp}`}>
+                            <button
+                              type="button"
+                              className={mode === 'version' ? 'active' : ''}
+                              onClick={() => handleSetFwMode(comp, ver, 'version')}
+                            >
+                              Version
+                            </button>
+                            <button
+                              type="button"
+                              className={mode === 'ignore' ? 'active' : ''}
+                              onClick={() => handleSetFwMode(comp, ver, 'ignore')}
+                            >
+                              Ignore
+                            </button>
+                            <button
+                              type="button"
+                              className={mode === 'absent' ? 'active' : ''}
+                              onClick={() => handleSetFwMode(comp, ver, 'absent')}
+                            >
+                              Absent
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+
+          {/* Add component at bottom */}
+          <div className="bs-add-comp-bar">
+            {!showAddComp ? (
+              <button type="button" className="small" onClick={() => setShowAddComp(true)}>
+                + Add component
+              </button>
+            ) : (
+              <form
+                className="bs-add-comp-form"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  let c = newComp.trim();
+                  if (c.startsWith(FW_VERSIONS_PREFIX)) c = c.slice(FW_VERSIONS_PREFIX.length);
+                  if (!c) return;
+                  setActiveCfg((p) => ({ ...p, fwVersions: { ...p.fwVersions, [c]: p.fwVersions[c] || '' } }));
+                  setNewComp('');
+                  setShowAddComp(false);
+                }}
+              >
                 <input
                   type="text"
-                  value={activeCfg.speed.primary}
-                  onChange={(e) => setActiveCfg((p) => ({ ...p, speed: { ...p.speed, primary: e.target.value } }))}
-                  placeholder={editTab === 'HTM' ? 'e.g. 3' : 'e.g. 1.2'}
-                  style={{ width: 110, minWidth: 90 }}
+                  value={newComp}
+                  onChange={(e) => setNewComp(e.target.value)}
+                  placeholder="Component name (e.g. nav_process)"
+                  autoFocus
                 />
-                <label className="v2-chk">
-                  <span>± tol</span>
-                  <input
-                    type="number"
-                    step="0.05"
-                    min="0"
-                    value={activeCfg.speed.tolerance}
-                    onChange={(e) => setActiveCfg((p) => ({ ...p, speed: { ...p.speed, tolerance: Number(e.target.value) || 0 } }))}
-                    style={{ width: 72 }}
-                  />
-                </label>
-                {typSup?.speed?.total ? <span className="v2-badge b-neu">{typSup.speed.count}/{typSup.speed.total} bots</span> : null}
-              </div>
+                <button type="submit" className="small primary" disabled={!newComp.trim()}>Add</button>
+                <button type="button" className="small" onClick={() => { setShowAddComp(false); setNewComp(''); }}>Cancel</button>
+              </form>
+            )}
+          </div>
+        </div>
+      </section>
 
-              <div className="kv-k">
-                <div>Time tolerance (seconds)</div>
-                <div className="mono muted" style={{ fontSize: 10.5, fontWeight: 400 }}>bot_time_utc · collected_at · ntp_synced</div>
+      {/* 2b. SPEED */}
+      <section className="v2-card bs-card" aria-labelledby="bs-sec-speed">
+        <div className="bs-card-head">
+          <h2 id="bs-sec-speed" className="bs-card-title">Speed</h2>
+          <p className="bs-card-desc">Expected top speed of this bot type.</p>
+        </div>
+        <div className="bs-card-body">
+          <div className="bs-field-grid">
+            <div className="bs-field">
+              <div className="bs-field-label-row">
+                <label htmlFor="bs-speed-input" className="bs-field-label">Forward speed</label>
+                <InfoTip text={primarySpeedCol} />
               </div>
-              <div className="kv-v" style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
+              <div className="bs-input-row">
                 <input
+                  id="bs-speed-input"
+                  type="text"
+                  inputMode="decimal"
+                  className={`bs-num-input${speedErr ? ' is-invalid' : ''}`}
+                  value={drafts.speed}
+                  placeholder={typSup?.speed?.value || 'Not set'}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setDrafts((d) => ({ ...d, speed: val }));
+                    if (!validateNumberStr(val, { min: 0, allowEmpty: true })) {
+                      setActiveCfg((p) => ({ ...p, speed: { ...p.speed, primary: val.trim() } }));
+                    }
+                  }}
+                />
+                <span className="bs-unit">m/s</span>
+
+                {showTolerance[editTab] || Number(activeCfg.speed.tolerance) !== 0 ? (
+                  <div className="bs-tol-inline">
+                    <span className="muted">&plusmn;</span>
+                    <input
+                      type="number"
+                      step="0.05"
+                      min="0"
+                      aria-label="Speed tolerance in m/s"
+                      className={`bs-num-input bs-num-sm${tolErr ? ' is-invalid' : ''}`}
+                      value={drafts.tolerance}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setDrafts((d) => ({ ...d, tolerance: val }));
+                        if (!validateNumberStr(val, { min: 0, allowEmpty: false })) {
+                          setActiveCfg((p) => ({ ...p, speed: { ...p.speed, tolerance: Number(val) } }));
+                        }
+                      }}
+                    />
+                    <span className="bs-unit">m/s</span>
+                    <button
+                      type="button"
+                      className="bs-link-btn"
+                      onClick={() => {
+                        setShowTolerance((t) => ({ ...t, [editTab]: false }));
+                        setDrafts((d) => ({ ...d, tolerance: '0' }));
+                        setActiveCfg((p) => ({ ...p, speed: { ...p.speed, tolerance: 0 } }));
+                      }}
+                    >
+                      remove
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    className="bs-link-btn"
+                    onClick={() => setShowTolerance((t) => ({ ...t, [editTab]: true }))}
+                  >
+                    add tolerance
+                  </button>
+                )}
+              </div>
+              {speedErr ? <div className="bs-err-msg">{speedErr}</div> : null}
+              {tolErr ? <div className="bs-err-msg">{tolErr}</div> : null}
+              <FleetHint
+                value={typSup?.speed?.value}
+                count={typSup?.speed?.count || 0}
+                total={typSup?.speed?.total || 0}
+                currentValue={activeCfg.speed.primary}
+                unit="m/s"
+                onUse={(val) => {
+                  setDrafts((d) => ({ ...d, speed: val }));
+                  setActiveCfg((p) => ({ ...p, speed: { ...p.speed, primary: val } }));
+                }}
+              />
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* 2c. HEALTH LIMITS */}
+      <section className="v2-card bs-card" aria-labelledby="bs-sec-health">
+        <div className="bs-card-head">
+          <h2 id="bs-sec-health" className="bs-card-title">Health limits</h2>
+          <p className="bs-card-desc">When a bot should be flagged</p>
+        </div>
+        <div className="bs-card-body">
+          <div className="bs-field-grid">
+            <div className="bs-field">
+              <div className="bs-field-label-row">
+                <label htmlFor="bs-time-tol" className="bs-field-label">Max time difference</label>
+                <InfoTip text="bot_time_utc · collected_at" />
+              </div>
+              <div className="bs-input-row">
+                <input
+                  id="bs-time-tol"
                   type="number"
                   min="0"
-                  value={activeCfg.time.toleranceSec}
-                  onChange={(e) => setActiveCfg((p) => ({ ...p, time: { ...p.time, toleranceSec: Number(e.target.value) || 0 } }))}
-                  style={{ width: 84 }}
+                  className={`bs-num-input${timeTolErr ? ' is-invalid' : ''}`}
+                  value={drafts.timeTol}
+                  placeholder="60"
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setDrafts((d) => ({ ...d, timeTol: val }));
+                    if (!validateNumberStr(val, { min: 0, allowEmpty: false })) {
+                      setActiveCfg((p) => ({ ...p, time: { ...p.time, toleranceSec: Number(val) } }));
+                    }
+                  }}
                 />
+                <span className="bs-unit">seconds</span>
+              </div>
+              {timeTolErr ? <div className="bs-err-msg">{timeTolErr}</div> : null}
+              <div className="bs-hint">Bots whose clock drifts further than this from collection time are flagged.</div>
+            </div>
+
+            <div className="bs-field">
+              <div className="bs-field-label-row">
+                <span className="bs-field-label">Clock sync</span>
+                <InfoTip text="ntp_synced" />
+              </div>
+              <div className="bs-input-row" style={{ minHeight: 34 }}>
                 <label className="v2-chk">
                   <input
                     type="checkbox"
                     checked={activeCfg.time.requireNtpSynced}
                     onChange={(e) => setActiveCfg((p) => ({ ...p, time: { ...p.time, requireNtpSynced: e.target.checked } }))}
                   />
-                  Require NTP synced
-                </label>
-                {typSup ? <span className="v2-badge b-neu">NTP yes: {typSup.ntpYes.count}/{typSup.ntpYes.total}</span> : null}
-              </div>
-
-              <div className="kv-k">
-                <div>PLC expected master IP</div>
-                <div className="mono muted" style={{ fontSize: 10.5, fontWeight: 400 }}>plc_ab_master_ip</div>
-              </div>
-              <div className="kv-v" style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}>
-                <input
-                  type="text"
-                  value={activeCfg.plc.expectedIp}
-                  onChange={(e) => setActiveCfg((p) => ({ ...p, plc: { expectedIp: e.target.value } }))}
-                  placeholder="10.70.0.76 (exact match)"
-                  style={{ flex: 1, minWidth: 150 }}
-                />
-                {typSup?.plc?.total ? <span className="v2-badge b-neu">{typSup.plc.count}/{typSup.plc.total} bots</span> : null}
-              </div>
-
-              <div className="kv-k">
-                <div>Map expected MD5 (optional)</div>
-                <div className="mono muted" style={{ fontSize: 10.5, fontWeight: 400 }}>map_md5</div>
-              </div>
-              <div className="kv-v" style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}>
-                <input
-                  type="text"
-                  value={activeCfg.map.expectedMd5}
-                  onChange={(e) => setActiveCfg((p) => ({ ...p, map: { ...p.map, expectedMd5: e.target.value } }))}
-                  placeholder="blank = fleet usual md5"
-                  style={{ flex: 1, minWidth: 150 }}
-                />
-                {typSup?.mapMd5?.total ? <span className="v2-badge b-neu">{typSup.mapMd5.count}/{typSup.mapMd5.total} ok</span> : null}
-              </div>
-
-              <div className="kv-k">
-                <div>Map expected group (optional)</div>
-                <div className="mono muted" style={{ fontSize: 10.5, fontWeight: 400 }}>map_group</div>
-              </div>
-              <div className="kv-v" style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}>
-                <input
-                  type="text"
-                  value={activeCfg.map.expectedGroup}
-                  onChange={(e) => setActiveCfg((p) => ({ ...p, map: { ...p.map, expectedGroup: e.target.value } }))}
-                  placeholder="optional map_group"
-                  style={{ flex: 1, minWidth: 150 }}
-                />
-                {typSup?.mapGroup?.total ? <span className="v2-badge b-neu">{typSup.mapGroup.count}/{typSup.mapGroup.total} ok</span> : null}
-              </div>
-
-              <div className="kv-k">
-                <div>Disk / RAM thresholds (%)</div>
-                <div className="mono muted" style={{ fontSize: 10.5, fontWeight: 400 }}>sys.disk_all · sys.disk_root · sys.mem_used_pct</div>
-              </div>
-              <div className="kv-v" style={{ display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'center' }}>
-                <label className="v2-chk">
-                  Disk ≤ <input
-                    type="number"
-                    min="1"
-                    max="100"
-                    value={activeCfg.thresholds.diskPct}
-                    onChange={(e) => setActiveCfg((p) => ({ ...p, thresholds: { ...p.thresholds, diskPct: Number(e.target.value) || 85 } }))}
-                    style={{ width: 68 }}
-                  />%
-                </label>
-                <label className="v2-chk">
-                  RAM ≤ <input
-                    type="number"
-                    min="1"
-                    max="100"
-                    value={activeCfg.thresholds.ramPct}
-                    onChange={(e) => setActiveCfg((p) => ({ ...p, thresholds: { ...p.thresholds, ramPct: Number(e.target.value) || 85 } }))}
-                    style={{ width: 68 }}
-                  />%
+                  <span>Require NTP synced</span>
                 </label>
               </div>
+              {typSup?.ntpYes ? (
+                <div className="bs-hint">
+                  Fleet usual: <strong className="bs-tabnums">{typSup.ntpYes.count} of {typSup.ntpYes.total} bots</strong> synced
+                </div>
+              ) : null}
+            </div>
+
+            <div className="bs-field">
+              <div className="bs-field-label-row">
+                <label htmlFor="bs-disk-pct" className="bs-field-label">Max disk usage</label>
+                <InfoTip text="sys.disk_all · sys.disk_root" />
+              </div>
+              <div className="bs-input-row">
+                <input
+                  id="bs-disk-pct"
+                  type="number"
+                  min="1"
+                  max="100"
+                  className={`bs-num-input${diskErr ? ' is-invalid' : ''}`}
+                  value={drafts.diskPct}
+                  placeholder="85"
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setDrafts((d) => ({ ...d, diskPct: val }));
+                    if (!validateNumberStr(val, { min: 1, max: 100, allowEmpty: false })) {
+                      setActiveCfg((p) => ({ ...p, thresholds: { ...p.thresholds, diskPct: Number(val) } }));
+                    }
+                  }}
+                />
+                <span className="bs-unit">%</span>
+              </div>
+              {diskErr ? <div className="bs-err-msg">{diskErr}</div> : null}
+              <div className="bs-hint">Flag bots when any disk partition exceeds this percentage.</div>
+            </div>
+
+            <div className="bs-field">
+              <div className="bs-field-label-row">
+                <label htmlFor="bs-ram-pct" className="bs-field-label">Max RAM usage</label>
+                <InfoTip text="sys.mem_used_pct" />
+              </div>
+              <div className="bs-input-row">
+                <input
+                  id="bs-ram-pct"
+                  type="number"
+                  min="1"
+                  max="100"
+                  className={`bs-num-input${ramErr ? ' is-invalid' : ''}`}
+                  value={drafts.ramPct}
+                  placeholder="85"
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setDrafts((d) => ({ ...d, ramPct: val }));
+                    if (!validateNumberStr(val, { min: 1, max: 100, allowEmpty: false })) {
+                      setActiveCfg((p) => ({ ...p, thresholds: { ...p.thresholds, ramPct: Number(val) } }));
+                    }
+                  }}
+                />
+                <span className="bs-unit">%</span>
+              </div>
+              {ramErr ? <div className="bs-err-msg">{ramErr}</div> : null}
+              <div className="bs-hint">Flag bots when memory usage exceeds this percentage.</div>
+            </div>
           </div>
         </div>
+      </section>
 
-        {/* Collapsible Extra Speed columns */}
-        <details className="kv-box" open={activeCfg.speed.extras.length > 0}>
-          <summary className="kv-head" style={{ cursor: 'pointer', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-            <span>{editTab} — Extra speed checks ({activeCfg.speed.extras.length})</span>
-          </summary>
-          <div style={{ padding: 10, display: 'flex', flexDirection: 'column', gap: 8 }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
-              <span className="muted" style={{ fontSize: 12 }}>
-                Optional extra speed columns (also add them under Extra Excel columns below before importing).
-              </span>
+      {/* 2d. PLC AND MAP */}
+      <section className="v2-card bs-card" aria-labelledby="bs-sec-plcmap">
+        <div className="bs-card-head">
+          <h2 id="bs-sec-plcmap" className="bs-card-title">PLC and Map</h2>
+          <p className="bs-card-desc">Expected PLC master controller and active map on each bot.</p>
+        </div>
+        <div className="bs-card-body">
+          <div className="bs-field-grid">
+            <div className="bs-field">
+              <div className="bs-field-label-row">
+                <label htmlFor="bs-plc-ip" className="bs-field-label">Master PLC IP</label>
+                <InfoTip text="plc_ab_master_ip" />
+              </div>
+              <div className="bs-input-row">
+                <input
+                  id="bs-plc-ip"
+                  type="text"
+                  className={`mono${plcIpErr ? ' is-invalid' : ''}`}
+                  value={activeCfg.plc.expectedIp}
+                  placeholder={typSup?.plc?.value || 'Leave blank to disable check'}
+                  onChange={(e) => setActiveCfg((p) => ({ ...p, plc: { expectedIp: e.target.value } }))}
+                />
+              </div>
+              {plcIpErr ? <div className="bs-err-msg">{plcIpErr}</div> : null}
+              <FleetHint
+                value={typSup?.plc?.value}
+                count={typSup?.plc?.count || 0}
+                total={typSup?.plc?.total || 0}
+                currentValue={activeCfg.plc.expectedIp}
+                onUse={(val) => setActiveCfg((p) => ({ ...p, plc: { expectedIp: val } }))}
+              />
+            </div>
+
+            <div className="bs-field">
+              <div className="bs-field-label-row">
+                <label htmlFor="bs-map-grp" className="bs-field-label">Map group</label>
+                <InfoTip text="map_group" />
+              </div>
+              <div className="bs-input-row">
+                <input
+                  id="bs-map-grp"
+                  type="text"
+                  value={activeCfg.map.expectedGroup}
+                  placeholder={typSup?.mapGroup?.value || 'Any'}
+                  onChange={(e) => setActiveCfg((p) => ({ ...p, map: { ...p.map, expectedGroup: e.target.value } }))}
+                />
+              </div>
+              <FleetHint
+                value={typSup?.mapGroup?.value}
+                count={typSup?.mapGroup?.count || 0}
+                total={typSup?.mapGroup?.total || 0}
+                currentValue={activeCfg.map.expectedGroup}
+                onUse={(val) => setActiveCfg((p) => ({ ...p, map: { ...p.map, expectedGroup: val } }))}
+              />
+            </div>
+
+            <div className="bs-field bs-field-wide">
+              <div className="bs-field-label-row">
+                <label htmlFor="bs-map-md5" className="bs-field-label">Map MD5</label>
+                <InfoTip text="map_md5" />
+              </div>
+              <div className="bs-input-row">
+                <input
+                  id="bs-map-md5"
+                  type="text"
+                  className="mono"
+                  value={activeCfg.map.expectedMd5}
+                  placeholder={typSup?.mapMd5?.value || 'Blank = fleet usual MD5'}
+                  onChange={(e) => setActiveCfg((p) => ({ ...p, map: { ...p.map, expectedMd5: e.target.value } }))}
+                />
+              </div>
+              <FleetHint
+                value={typSup?.mapMd5?.value}
+                count={typSup?.mapMd5?.count || 0}
+                total={typSup?.mapMd5?.total || 0}
+                currentValue={activeCfg.map.expectedMd5}
+                onUse={(val) => setActiveCfg((p) => ({ ...p, map: { ...p.map, expectedMd5: val } }))}
+              />
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* 2e. ADVANCED (collapsed by default) */}
+      <details className="v2-card bs-card bs-advanced">
+        <summary className="bs-advanced-summary">
+          <div>
+            <h2 className="bs-card-title">Advanced</h2>
+            <p className="bs-card-desc">
+              Extra speed checks ({visibleExtras.length}), version history ({currentBaseline?.history?.length || 0}), and custom import columns ({selectedList.length}).
+            </p>
+          </div>
+          <span className="bs-adv-chev" aria-hidden="true">&#9662;</span>
+        </summary>
+
+        <div className="bs-card-body bs-adv-body">
+          {/* Extra speed checks */}
+          <div className="bs-subcard">
+            <div className="bs-subcard-head">
+              <div>
+                <strong>{editTab} Extra speed checks ({visibleExtras.length})</strong>
+                <div className="muted" style={{ fontSize: 12 }}>Optional additional speed parameters to check against expected values.</div>
+              </div>
               <button
                 type="button"
                 className="small"
@@ -523,316 +1338,270 @@ export default function Settings() {
                 + Add speed check
               </button>
             </div>
-            {activeCfg.speed.extras.length === 0 ? (
-              <div className="muted" style={{ fontSize: 12 }}>No extra speed columns configured for {editTab}.</div>
-            ) : activeCfg.speed.extras.map((ex, idx) => (
-              <div key={idx} style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center', borderBottom: '1px solid var(--line)', paddingBottom: 6 }}>
-                <input
-                  type="text"
-                  value={ex.column}
-                  onChange={(e) => setActiveCfg((p) => {
-                    const next = [...p.speed.extras];
-                    next[idx] = { ...next[idx], column: e.target.value };
-                    return { ...p, speed: { ...p.speed, extras: next } };
-                  })}
-                  placeholder="Column e.g. fw.hardware.basic.max_speed"
-                  style={{ flex: 2, minWidth: 180 }}
-                />
-                <input
-                  type="text"
-                  value={ex.expected}
-                  onChange={(e) => setActiveCfg((p) => {
-                    const next = [...p.speed.extras];
-                    next[idx] = { ...next[idx], expected: e.target.value };
-                    return { ...p, speed: { ...p.speed, extras: next } };
-                  })}
-                  placeholder="Expected"
-                  style={{ width: 90, minWidth: 80 }}
-                />
-                <input
-                  type="number"
-                  step="0.05"
-                  min="0"
-                  value={ex.tolerance}
-                  onChange={(e) => setActiveCfg((p) => {
-                    const next = [...p.speed.extras];
-                    next[idx] = { ...next[idx], tolerance: Number(e.target.value) || 0 };
-                    return { ...p, speed: { ...p.speed, extras: next } };
-                  })}
-                  placeholder="± tol"
-                  style={{ width: 70 }}
-                  title="Tolerance"
-                />
-                <button
-                  type="button"
-                  className="small danger"
-                  onClick={() => setActiveCfg((p) => ({
-                    ...p,
-                    speed: { ...p.speed, extras: p.speed.extras.filter((_, i) => i !== idx) },
-                  }))}
-                >
-                  Remove
-                </button>
-              </div>
-            ))}
-          </div>
-        </details>
-
-        {/* FW Versions Table */}
-        <div className="kv-box">
-          <div className="kv-head" style={{ display: 'flex', flexWrap: 'wrap', gap: 8, justifyContent: 'space-between', alignItems: 'center' }}>
-            <span>{editTab} — Firmware versions ({FW_VERSIONS_PREFIX}*, {Object.keys(activeCfg.fwVersions).length})</span>
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}>
-              <input
-                type="search"
-                value={fwSearch}
-                onChange={(e) => setFwSearch(e.target.value)}
-                placeholder="Filter FW column..."
-                style={{ minWidth: 180 }}
-              />
-              <input
-                type="text"
-                value={newComp}
-                onChange={(e) => setNewComp(e.target.value)}
-                placeholder="Add fw.PTS.basic_info.versions.*..."
-                style={{ minWidth: 190 }}
-              />
-              <button
-                type="button"
-                className="small"
-                onClick={() => {
-                  let c = newComp.trim();
-                  if (c.startsWith(FW_VERSIONS_PREFIX)) c = c.slice(FW_VERSIONS_PREFIX.length);
-                  if (!c) return;
-                  setActiveCfg((p) => ({ ...p, fwVersions: { ...p.fwVersions, [c]: p.fwVersions[c] || 'ignore' } }));
-                  setNewComp('');
-                }}
-              >
-                + Add
-              </button>
-            </div>
-          </div>
-          <div className="tablewrap" style={{ maxHeight: 340 }}>
-            <table>
-              <thead>
-                <tr>
-                  <th>Sheet column ({FW_VERSIONS_PREFIX}*)</th>
-                  <th>Expected version (or &ldquo;ignore&rdquo; / &ldquo;absent&rdquo;)</th>
-                  <th>Fleet match</th>
-                  <th>Quick actions</th>
-                </tr>
-              </thead>
-              <tbody>
-                {fwEntries.map(([comp, ver]) => {
-                  const fs = typSup?.fw?.[comp];
+            {visibleExtras.length === 0 ? (
+              <div className="muted" style={{ fontSize: 12 }}>No extra speed checks configured for {editTab}.</div>
+            ) : (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                {activeCfg.speed.extras.map((ex, idx) => {
+                  if (ex.column && !isColumnApplicableToType(ex.column, editTab, fwBaselineCtx)) return null;
                   return (
-                    <tr key={comp}>
-                      <td className="mono">
-                        <div className="bold">{comp}</div>
-                        <div className="muted" style={{ fontSize: 10.5 }}>{FW_VERSIONS_PREFIX}{comp}</div>
-                      </td>
-                      <td>
-                        <input
-                          type="text"
-                          value={ver}
-                          onChange={(e) => setActiveCfg((p) => ({
-                            ...p,
-                            fwVersions: { ...p.fwVersions, [comp]: e.target.value },
-                          }))}
-                          style={{ width: '100%', minWidth: 240 }}
-                        />
-                      </td>
-                      <td className="mono">
-                        {fs ? <span className="v2-badge b-neu">{fs.count}/{fs.total} ({fs.value})</span> : '—'}
-                      </td>
-                      <td style={{ display: 'flex', gap: 6 }}>
-                        <button
-                          type="button"
-                          className="small"
-                          onClick={() => setActiveCfg((p) => ({
-                            ...p,
-                            fwVersions: { ...p.fwVersions, [comp]: 'ignore' },
-                          }))}
-                        >
-                          Ignore
-                        </button>
-                        <button
-                          type="button"
-                          className="small"
-                          onClick={() => setActiveCfg((p) => ({
-                            ...p,
-                            fwVersions: { ...p.fwVersions, [comp]: 'absent' },
-                          }))}
-                        >
-                          Absent
-                        </button>
-                      </td>
-                    </tr>
+                    <div key={idx} className="bs-extra-speed-row">
+                      <input
+                        type="text"
+                        value={ex.column}
+                        onChange={(e) => setActiveCfg((p) => {
+                          const next = [...p.speed.extras];
+                          next[idx] = { ...next[idx], column: e.target.value };
+                          return { ...p, speed: { ...p.speed, extras: next } };
+                        })}
+                        placeholder="Column key (e.g. fw.hardware.basic.max_speed)"
+                        style={{ flex: 2, minWidth: 200 }}
+                      />
+                      <input
+                        type="text"
+                        value={ex.expected}
+                        onChange={(e) => setActiveCfg((p) => {
+                          const next = [...p.speed.extras];
+                          next[idx] = { ...next[idx], expected: e.target.value };
+                          return { ...p, speed: { ...p.speed, extras: next } };
+                        })}
+                        placeholder="Expected"
+                        style={{ width: 96 }}
+                      />
+                      <span className="bs-unit">m/s</span>
+                      <input
+                        type="number"
+                        step="0.05"
+                        min="0"
+                        value={ex.tolerance}
+                        onChange={(e) => setActiveCfg((p) => {
+                          const next = [...p.speed.extras];
+                          next[idx] = { ...next[idx], tolerance: Number(e.target.value) || 0 };
+                          return { ...p, speed: { ...p.speed, extras: next } };
+                        })}
+                        placeholder="± tol"
+                        style={{ width: 72 }}
+                        title="Tolerance"
+                      />
+                      <button
+                        type="button"
+                        className="small danger"
+                        onClick={() => setActiveCfg((p) => ({
+                          ...p,
+                          speed: { ...p.speed, extras: p.speed.extras.filter((_, i) => i !== idx) },
+                        }))}
+                      >
+                        Remove
+                      </button>
+                    </div>
                   );
                 })}
-              </tbody>
-            </table>
-          </div>
-        </div>
-
-        {/* Baseline Version History & Diff */}
-        <details className="kv-box">
-          <summary className="kv-head" style={{ cursor: 'pointer' }}>
-            Version history for &ldquo;{currentBaseline?.name}&rdquo; ({currentBaseline?.history?.length || 0} saved versions)
-          </summary>
-          <div style={{ padding: 12, display: 'flex', flexDirection: 'column', gap: 10 }}>
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
-              <label className="v2-chk">
-                <span>Compare</span>
-                <select value={verA} onChange={(e) => setVerA(e.target.value)}>
-                  {(currentBaseline?.history || []).map((h) => (
-                    <option key={h.version} value={h.version}>v{h.version} · {fmtDate(h.savedAt)} ({h.note})</option>
-                  ))}
-                </select>
-              </label>
-              <span>vs</span>
-              <select value={verB} onChange={(e) => setVerB(e.target.value)}>
-                {(currentBaseline?.history || []).map((h) => (
-                  <option key={h.version} value={h.version}>v{h.version} · {fmtDate(h.savedAt)} ({h.note})</option>
-                ))}
-              </select>
-            </div>
-            {verA === verB ? (
-              <div className="muted">Choose two different versions to view changes.</div>
-            ) : versionDiff.length === 0 ? (
-              <div className="muted">No field changes between v{verA} and v{verB}.</div>
-            ) : (
-              <div className="tablewrap" style={{ maxHeight: 240 }}>
-                <table>
-                  <thead><tr><th>Type</th><th>Field</th><th>Before (v{verA})</th><th>After (v{verB})</th></tr></thead>
-                  <tbody>
-                    {versionDiff.map((d, i) => (
-                      <tr key={i}>
-                        <td>{d.type}</td>
-                        <td className="bold">{d.field}</td>
-                        <td className="mono">{d.from}</td>
-                        <td className="mono warn">{d.to}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
               </div>
             )}
           </div>
-        </details>
-      </section>
 
-      {/* Collapsible Extra Columns to track + Excel column browser */}
-      <details className="v2-card" style={{ padding: 14 }}>
-        <summary style={{ cursor: 'pointer', fontWeight: 700, fontSize: 15 }}>
-          Extra Excel columns to extract on Import ({selectedList.length} selected)
-        </summary>
-        <div className="sec" style={{ marginTop: 12 }}>
-          <div className="head">
-            <p className="muted">Full column names from the sheet, one per line. Saved with future imports.</p>
-            <button type="button" disabled={scanning} onClick={() => fileRef.current && fileRef.current.click()}>
-              {scanning ? 'Reading Excel headers…' : 'Load columns from Excel/CSV'}
-            </button>
-            <input
-              ref={fileRef}
-              type="file"
-              accept=".xlsx,.csv"
-              hidden
-              onChange={(e) => { const f = e.target.files[0]; e.target.value = ''; onScanExcel(f); }}
-            />
-          </div>
+          {/* Version History */}
+          {(currentBaseline?.history?.length || 0) > 0 ? (
+            <div className="bs-subcard">
+              <div className="bs-subcard-head">
+                <strong>Version history ({currentBaseline.history.length} saved versions)</strong>
+              </div>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
+                <label className="v2-chk">
+                  <span>Compare</span>
+                  <select value={verA} onChange={(e) => setVerA(e.target.value)}>
+                    {currentBaseline.history.map((h) => (
+                      <option key={h.version} value={h.version}>v{h.version} · {fmtDate(h.savedAt)} ({h.note})</option>
+                    ))}
+                  </select>
+                </label>
+                <span>vs</span>
+                <select value={verB} onChange={(e) => setVerB(e.target.value)}>
+                  {currentBaseline.history.map((h) => (
+                    <option key={h.version} value={h.version}>v{h.version} · {fmtDate(h.savedAt)} ({h.note})</option>
+                  ))}
+                </select>
+              </div>
+              {verA === verB ? (
+                <div className="muted" style={{ fontSize: 12 }}>Choose two different versions to compare changes.</div>
+              ) : versionDiff.length === 0 ? (
+                <div className="muted" style={{ fontSize: 12 }}>No field changes between v{verA} and v{verB}.</div>
+              ) : (
+                <div style={{ overflowX: 'auto' }}>
+                  <table>
+                    <thead><tr><th>Type</th><th>Field</th><th>Before (v{verA})</th><th>After (v{verB})</th></tr></thead>
+                    <tbody>
+                      {versionDiff.map((d, i) => (
+                        <tr key={i}>
+                          <td>{d.type}</td>
+                          <td className="bold">{d.field}</td>
+                          <td className="mono">{d.from}</td>
+                          <td className="mono warn">{d.to}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          ) : null}
 
-        <div className="col-browser">
-          <div className="col-browser-top">
-            <input
-              type="search"
-              value={colSearch}
-              onChange={(e) => { setColSearch(e.target.value); setLimit(PAGE_SIZE); }}
-              placeholder={excelCols.length ? `Search ${excelCols.length.toLocaleString()} Excel columns…` : 'Load an Excel/CSV file to search all columns…'}
-              aria-label="Search Excel columns"
+          {/* Extra Excel Columns to extract on Import */}
+          <div className="bs-subcard">
+            <div className="bs-subcard-head">
+              <div>
+                <strong>Extra Excel columns to extract on Import ({selectedList.length} selected)</strong>
+                <div className="muted" style={{ fontSize: 12 }}>Full column names from the Excel sheet, one per line.</div>
+              </div>
+              <button type="button" className="small" disabled={scanning} onClick={() => fileRef.current && fileRef.current.click()}>
+                {scanning ? 'Reading headers…' : 'Load columns from Excel/CSV'}
+              </button>
+              <input
+                ref={fileRef}
+                type="file"
+                accept=".xlsx,.csv"
+                hidden
+                onChange={(e) => { const f = e.target.files[0]; e.target.value = ''; onScanExcel(f); }}
+              />
+            </div>
+
+            <div className="col-browser">
+              <div className="col-browser-top">
+                <input
+                  type="search"
+                  value={colSearch}
+                  onChange={(e) => { setColSearch(e.target.value); setLimit(PAGE_SIZE); }}
+                  placeholder={excelCols.length ? `Search ${excelCols.length.toLocaleString()} Excel columns…` : 'Load an Excel/CSV file to browse columns…'}
+                  aria-label="Search Excel columns"
+                />
+                <div className="tabs" role="tablist" aria-label="Column filter">
+                  {[
+                    ['ALL', `All (${excelCols.length.toLocaleString()})`],
+                    ['SELECTED', `Selected (${selectedList.length})`],
+                    ['BUILTIN', `Built-in (${builtinCount})`],
+                  ].map(([key, label]) => (
+                    <button
+                      key={key}
+                      type="button"
+                      role="tab"
+                      aria-selected={colFilter === key}
+                      className={colFilter === key ? 'on' : ''}
+                      onClick={() => { setColFilter(key); setLimit(PAGE_SIZE); }}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {excelCols.length === 0 ? (
+                <div className="muted" style={{ fontSize: 12 }}>No Excel column list loaded yet.</div>
+              ) : (
+                <div className="col-list">
+                  {shownCols.length === 0 ? (
+                    <div className="col-row muted">No columns match your filter.</div>
+                  ) : shownCols.map((name) => {
+                    const builtin = isBuiltin(name);
+                    const checked = selectedSet.has(name);
+                    return (
+                      <div key={name} className="col-row">
+                        <span className="col-name mono">{name}</span>
+                        <span className="col-actions">
+                          {builtin ? (
+                            <span className="v2-badge b-neu">Built-in</span>
+                          ) : (
+                            <button type="button" className={checked ? 'small primary' : 'small'} onClick={() => toggleCol(name)}>
+                              {checked ? 'Selected ✓' : '+ Add'}
+                            </button>
+                          )}
+                        </span>
+                      </div>
+                    );
+                  })}
+                  {filteredCols.length > shownCols.length ? (
+                    <div className="col-row" style={{ justifyContent: 'center' }}>
+                      <button type="button" className="small" onClick={() => setLimit((n) => n + PAGE_SIZE)}>
+                        Show more ({filteredCols.length - shownCols.length} remaining)
+                      </button>
+                    </div>
+                  ) : null}
+                </div>
+              )}
+            </div>
+
+            <textarea
+              value={extra}
+              onChange={(e) => setExtra(e.target.value)}
+              spellCheck={false}
+              aria-label="Extra column names"
+              style={{ minHeight: 110 }}
+              placeholder="One full column name per line…"
             />
-            <div className="tabs" role="tablist" aria-label="Column filter">
-              {[
-                ['ALL', `All (${excelCols.length.toLocaleString()})`],
-                ['SELECTED', `Selected (${selectedList.length})`],
-                ['BUILTIN', `Built-in (${builtinCount})`],
-              ].map(([key, label]) => (
-                <button
-                  key={key}
-                  type="button"
-                  role="tab"
-                  aria-selected={colFilter === key}
-                  className={colFilter === key ? 'on' : ''}
-                  onClick={() => { setColFilter(key); setLimit(PAGE_SIZE); }}
-                >
-                  {label}
+            <div className="row" style={{ marginTop: 2 }}>
+              <span className="muted">Quick add:</span>
+              {SUGGEST.map((k) => (
+                <button key={k} type="button" className="small" onClick={() => !selectedSet.has(k) && setExtra((v) => (v ? v + '\n' : '') + k)}>
+                  + {k.split('.').pop()}
                 </button>
               ))}
             </div>
-          </div>
-
-          {excelCols.length === 0 ? (
-            <div className="muted">No Excel column list loaded yet. Click &ldquo;Load columns from Excel/CSV&rdquo; or import a file once to browse all columns.</div>
-          ) : (
-            <div className="col-list">
-              {shownCols.length === 0 ? (
-                <div className="col-row muted">No columns match your filter.</div>
-              ) : shownCols.map((name) => {
-                const builtin = isBuiltin(name);
-                const checked = selectedSet.has(name);
-                return (
-                  <div key={name} className="col-row">
-                    <span className="col-name mono">{name}</span>
-                    <span className="col-actions">
-                      {builtin ? (
-                        <span className="v2-badge b-neu">Built-in</span>
-                      ) : (
-                        <button type="button" className={checked ? 'small primary' : 'small'} onClick={() => toggleCol(name)}>
-                          {checked ? 'Selected ✓' : '+ Add'}
-                        </button>
-                      )}
-                    </span>
-                  </div>
-                );
-              })}
-              {filteredCols.length > shownCols.length ? (
-                <div className="col-row" style={{ justifyContent: 'center' }}>
-                  <button type="button" className="small" onClick={() => setLimit((n) => n + PAGE_SIZE)}>
-                    Show more ({filteredCols.length - shownCols.length} remaining)
-                  </button>
-                </div>
-              ) : null}
+            <div>
+              <button
+                type="button"
+                className="small primary"
+                onClick={() => saveExtraColumns({ extraColumns: extra.split('\n').map((x) => x.trim()).filter(Boolean) }, 'Extra columns saved.')}
+              >
+                Save extra columns
+              </button>
             </div>
+          </div>
+        </div>
+      </details>
+
+      {/* 6. STICKY SAVE BAR */}
+      <div className={`bs-savebar${dirtyCount > 0 ? ' is-dirty' : ''}`} role="region" aria-label="Save changes">
+        <div className="bs-savebar-status">
+          {dirtyCount > 0 ? (
+            <>
+              <span className="bs-dot bs-dot-amber" aria-hidden="true" />
+              <strong>Unsaved changes <span className="bs-tabnums">({dirtyCount})</span></strong>
+            </>
+          ) : (
+            <>
+              <span className="bs-dot bs-dot-green" aria-hidden="true" />
+              <span className="muted">All changes saved</span>
+            </>
           )}
         </div>
-
-        <textarea
-          value={extra}
-          onChange={(e) => setExtra(e.target.value)}
-          spellCheck={false}
-          aria-label="Extra column names"
-          style={{ minHeight: 120 }}
-          placeholder="One full column name per line…"
-        />
-        <div className="row" style={{ marginTop: 4 }}>
-          <span className="muted">Quick add:</span>
-          {SUGGEST.map((k) => (
-            <button key={k} type="button" className="small" onClick={() => !selectedSet.has(k) && setExtra((v) => (v ? v + '\n' : '') + k)}>
-              + {k.split('.').pop()}
-            </button>
-          ))}
-        </div>
-        <div className="row">
+        <div className="bs-savebar-actions">
+          <input
+            type="text"
+            value={saveNote}
+            onChange={(e) => setSaveNote(e.target.value)}
+            placeholder="Version note (optional)..."
+            className="bs-note-input"
+            aria-label="Version note"
+          />
+          <button
+            type="button"
+            disabled={dirtyCount === 0 || savingBase}
+            onClick={onDiscardChanges}
+          >
+            Discard
+          </button>
           <button
             type="button"
             className="primary"
-            onClick={() => saveExtraColumns({ extraColumns: extra.split('\n').map((x) => x.trim()).filter(Boolean) }, 'Extra columns saved.')}
+            disabled={dirtyCount === 0 || savingBase || hasValidationErrors}
+            onClick={() => runBaselineAction(
+              { action: 'update', id: currentBaseline.id, name: editName, htm: editHtm, vtm: editVtm, note: saveNote },
+              `Saved baseline "${editName}".`
+            ).then((ok) => { if (ok) setSaveNote(''); })}
           >
-            Save extra columns
+            {savingBase ? 'Saving…' : 'Save baseline'}
           </button>
         </div>
-        </div>
-      </details>
+      </div>
     </div>
   );
 }
