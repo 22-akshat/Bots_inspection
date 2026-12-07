@@ -53,7 +53,7 @@ export default function History() {
         {from && to && from === to ? <p className="muted">Choose two different imports.</p> : null}
         {cmp.error ? <Msg kind="err">{cmp.error}</Msg> : null}
         {cmp.loading ? <p className="muted">Comparing…</p> : null}
-        {cmp.data ? <DiffView diff={cmp.data.diff} /> : null}
+        {cmp.data ? <DiffView diff={cmp.data.diff} fromRecords={cmp.data.fromRecords} toRecords={cmp.data.toRecords} fromImport={cmp.data.from} toImport={cmp.data.to} /> : null}
       </section>
 
       <section className="sec">

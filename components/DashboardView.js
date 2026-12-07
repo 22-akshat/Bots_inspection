@@ -1,15 +1,16 @@
 'use client';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
+import { useBaselines } from './BaselineContext';
 import { BotDetailDrawer, TableSettingsDrawer } from './BotDrawer';
 import {
+  CHECK_META,
   COLUMN_LABELS,
   CRITICAL_DISK_PCT,
-  DEFAULT_DISK_THRESHOLD,
-  DEFAULT_RAM_THRESHOLD,
   DEFAULT_VISIBLE_COLUMNS,
   analyzeFleetV2,
   compareIds,
+  computeComplianceSummary,
   computeKpisV2,
 } from '@/lib/fleet-v2';
 import { downloadBlob } from '@/lib/download';
@@ -21,6 +22,36 @@ const LS_RAM_KEY = 'bfc_ram_thresh_v2';
 
 function badge(text, cls, title = '') {
   return <span className={`v2-badge ${cls}`} title={title || undefined}>{text}</span>;
+}
+
+function complianceCellBadge(check) {
+  if (!check) return badge('— No data', 'b-unk');
+  if (check.status === 'match') {
+    return (
+      <span className="v2-badge b-ok" title={check.detail}>
+        <span aria-hidden="true">✓</span> {check.shortText}
+      </span>
+    );
+  }
+  if (check.status === 'mismatch') {
+    return (
+      <span className="v2-badge b-bad" title={check.detail}>
+        <span aria-hidden="true">✕</span> {check.shortText}
+      </span>
+    );
+  }
+  if (check.status === 'unknown') {
+    return (
+      <span className="v2-badge b-warn" title={check.detail}>
+        <span aria-hidden="true">?</span> {check.shortText}
+      </span>
+    );
+  }
+  return (
+    <span className="v2-badge b-unk" title={check.detail}>
+      <span aria-hidden="true">—</span> {check.shortText}
+    </span>
+  );
 }
 
 function getCellValue(bot, col) {
@@ -55,6 +86,8 @@ export default function DashboardView({
   previousId = null,
   onExport = null,
 }) {
+  const { selectedBaseline } = useBaselines();
+
   const [typeFilter, setTypeFilter] = useState('all');
   const [vdaFilter, setVdaFilter] = useState('all');
   const [search, setSearch] = useState('');
@@ -64,10 +97,12 @@ export default function DashboardView({
   const [fwComp, setFwComp] = useState('');
   const [activeTab, setActiveTab] = useState('all');
   const [showAllFwComps, setShowAllFwComps] = useState(false);
+  const [onlyMismatches, setOnlyMismatches] = useState(false);
+  const [failCheckFilter, setFailCheckFilter] = useState('');
   const [sort, setSort] = useState({ col: 'id', dir: 'asc' });
 
-  const [diskThresh, setDiskThresh] = useState(DEFAULT_DISK_THRESHOLD);
-  const [ramThresh, setRamThresh] = useState(DEFAULT_RAM_THRESHOLD);
+  const [diskOverride, setDiskOverride] = useState(null);
+  const [ramOverride, setRamOverride] = useState(null);
   const [visibleCols, setVisibleCols] = useState(DEFAULT_VISIBLE_COLUMNS);
   const [selectedBotId, setSelectedBotId] = useState(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -80,6 +115,10 @@ export default function DashboardView({
 
   useEffect(() => {
     try {
+      const tabParam = new URLSearchParams(window.location.search).get('tab');
+      if (tabParam && ['all', 'compliance', 'fw-vda', 'map', 'alerts'].includes(tabParam)) {
+        setActiveTab(tabParam);
+      }
       const savedCols = JSON.parse(localStorage.getItem(LS_COLS_KEY) || 'null');
       if (Array.isArray(savedCols) && savedCols.length) {
         const cleaned = savedCols.filter((c) => c !== 'bot_status');
@@ -87,17 +126,25 @@ export default function DashboardView({
       }
       const d = Number(localStorage.getItem(LS_DISK_KEY));
       const r = Number(localStorage.getItem(LS_RAM_KEY));
-      if (Number.isFinite(d) && d > 0) setDiskThresh(d);
-      if (Number.isFinite(r) && r > 0) setRamThresh(r);
+      if (Number.isFinite(d) && d > 0) setDiskOverride(d);
+      if (Number.isFinite(r) && r > 0) setRamOverride(r);
     } catch {
-      // ignore localStorage errors
+      // ignore localStorage/URL errors
     }
   }, []);
 
   const fleet = useMemo(
-    () => analyzeFleetV2(records || [], { diskThresh, ramThresh }),
-    [records, diskThresh, ramThresh]
+    () => analyzeFleetV2(records || [], {
+      baseline: selectedBaseline,
+      importCreatedAt: importInfo?.createdAt,
+      diskThresh: diskOverride ?? undefined,
+      ramThresh: ramOverride ?? undefined,
+    }),
+    [records, selectedBaseline, importInfo?.createdAt, diskOverride, ramOverride]
   );
+
+  const effectiveDiskThresh = diskOverride ?? fleet.baselines.expected_by_type.HTM.diskThresh;
+  const effectiveRamThresh = ramOverride ?? fleet.baselines.expected_by_type.HTM.ramThresh;
 
   const typeCounts = useMemo(() => {
     let htm = 0;
@@ -125,13 +172,14 @@ export default function DashboardView({
     }
   }, [vdaOptions, vdaFilter]);
 
-  // Single source of truth for KPIs + downstream filtering
+  // Single source of truth for KPIs + Compliance summary + downstream filtering
   const scopedBots = useMemo(
     () => fleet.bots.filter((b) => (typeFilter === 'all' || b.type === typeFilter) && (vdaFilter === 'all' || b.vda_version === vdaFilter)),
     [fleet.bots, typeFilter, vdaFilter]
   );
 
   const kpis = useMemo(() => computeKpisV2(scopedBots), [scopedBots]);
+  const compSummary = useMemo(() => computeComplianceSummary(scopedBots), [scopedBots]);
 
   const filteredBots = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -144,6 +192,16 @@ export default function DashboardView({
       return true;
     });
   }, [scopedBots, search, onlyAlerts, onlyFw, onlyVda, fwComp]);
+
+  const complianceBots = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return scopedBots.filter((b) => {
+      if (onlyMismatches && !b.hasMismatch) return false;
+      if (failCheckFilter && b.checks?.[failCheckFilter]?.status !== 'mismatch') return false;
+      if (q && !b.id.toLowerCase().includes(q) && !b.ip.toLowerCase().includes(q)) return false;
+      return true;
+    });
+  }, [scopedBots, onlyMismatches, failCheckFilter, search]);
 
   const sortedBots = useMemo(
     () => [...filteredBots].sort((a, b) => compareSortVal(getCellValue(a, sort.col), getCellValue(b, sort.col), sort.col, sort.dir)),
@@ -210,8 +268,8 @@ export default function DashboardView({
   }
 
   function handleApplyThresholds(d, r) {
-    setDiskThresh(d);
-    setRamThresh(r);
+    setDiskOverride(d);
+    setRamOverride(r);
     try {
       localStorage.setItem(LS_DISK_KEY, String(d));
       localStorage.setItem(LS_RAM_KEY, String(r));
@@ -228,54 +286,78 @@ export default function DashboardView({
     downloadBlob(blob, `bot_fleet_check_${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}.csv`);
   }
 
+  function exportComplianceCsv() {
+    const csvEsc = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+    const lines = [['bot', 'type', 'check', 'actual', 'expected'].map(csvEsc).join(',')];
+    for (const b of complianceBots) {
+      for (const cm of CHECK_META) {
+        const chk = b.checks?.[cm.key];
+        if (chk && chk.status === 'mismatch') {
+          lines.push([b.id, b.type, cm.label, chk.actual, chk.expected].map(csvEsc).join(','));
+        }
+      }
+    }
+    const blob = new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
+    downloadBlob(blob, `compliance_mismatches_${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}.csv`);
+  }
+
   function formatCell(bot, col) {
     const val = getCellValue(bot, col);
     if (col === 'id') return <strong className="mono">{val}</strong>;
     if (col === 'vda_version') {
-      if (bot.vda_status === 'match') return badge(val, 'b-ok');
-      if (bot.vda_status === 'differs') return badge(val, 'b-warn', `Wrong VDA — usual for ${bot.type}: ${bot.usual_vda || 'unknown'}`);
-      return badge(val || 'unknown', 'b-unk');
+      if (bot.vda_status === 'match') return badge(`✓ ${val}`, 'b-ok');
+      if (bot.vda_status === 'differs') return badge(`✕ ${val}`, 'b-bad', `Wrong VDA — expected for ${bot.type}: ${bot.usual_vda || 'unknown'}`);
+      return badge(`— ${val || 'unknown'}`, 'b-unk');
     }
     if (col === 'fw_differs') {
-      if (val === 'n/a') return badge('n/a', 'b-unk');
-      if (val === 'unreadable') return badge('unreadable', 'b-warn');
+      if (val === 'n/a') return badge('— n/a', 'b-unk');
+      if (val === 'unreadable') return badge('? unreadable', 'b-warn');
       if (bot.fw_diff_count > 0) {
-        const tooltip = bot.fw_diffs.map((d) => `${d.component}: ${d.value} (usual ${d.usual})`).join(', ');
+        const tooltip = bot.fw_diffs.map((d) => `${d.component}: ${d.value} (expected ${d.usual})`).join(', ');
         return (
           <>
-            {badge(val, 'b-warn', tooltip)}{' '}
-            <span className="mono" style={{ fontSize: 11, color: 'var(--warn)' }} title={tooltip}>
+            {badge(`✕ ${val}`, 'b-bad', tooltip)}{' '}
+            <span className="mono" style={{ fontSize: 11, color: 'var(--crit)' }} title={tooltip}>
               {bot.fw_diff_components.join(', ')}
             </span>
           </>
         );
       }
-      return badge('all match', 'b-ok');
+      return badge('✓ all match', 'b-ok');
+    }
+    if (col === 'bot_time_local') {
+      const tChk = bot.checks?.time;
+      const tip = tChk ? tChk.detail : undefined;
+      if (bot.is_dead) return badge('— n/a', 'b-unk');
+      if (tChk?.status === 'mismatch') return <span className="mono" style={{ color: 'var(--crit)', fontWeight: 600 }} title={tip}>{val}</span>;
+      return <span className="mono" title={tip}>{val}</span>;
     }
     if (col === 'plc_status') {
-      const cls = val === 'yes' ? 'b-ok' : (val === 'no' || val === 'unknown' ? 'b-warn' : 'b-unk');
-      return badge(val, cls);
+      const cls = val === 'yes' ? 'b-ok' : (val === 'no' ? 'b-bad' : (val === 'unknown' ? 'b-warn' : 'b-unk'));
+      const icon = val === 'yes' ? '✓' : (val === 'no' ? '✕' : (val === 'unknown' ? '?' : '—'));
+      return badge(`${icon} ${val}`, cls);
     }
     if (col === 'map_group') {
-      if (bot.is_dead) return badge(val || 'n/a', 'b-unk');
-      return badge(val || 'unknown', bot.map_unusual ? 'b-warn' : 'b-ok');
+      if (bot.is_dead) return badge(`— ${val || 'n/a'}`, 'b-unk');
+      return badge(`${bot.map_unusual ? '✕' : '✓'} ${val || 'unknown'}`, bot.map_unusual ? 'b-bad' : 'b-ok');
     }
     if (col === 'ram_use') {
       if (val === null || val === undefined || val === '') return <span style={{ color: 'var(--soft)' }}>unknown</span>;
       const n = Number(val);
-      return <span className="mono" style={n > ramThresh ? { color: 'var(--warn)', fontWeight: 700 } : undefined}>{n.toFixed(1)}%</span>;
+      return <span className="mono" style={n > effectiveRamThresh ? { color: 'var(--crit)', fontWeight: 700 } : undefined}>{n.toFixed(1)}%</span>;
     }
     if (col === 'disk_use') {
       if (val === null || val === undefined || val === '') return <span style={{ color: 'var(--soft)' }}>unknown</span>;
       const n = Number(val);
       const style = n >= CRITICAL_DISK_PCT
         ? { color: 'var(--crit)', fontWeight: 700 }
-        : (n > diskThresh ? { color: 'var(--warn)', fontWeight: 700 } : undefined);
+        : (n > effectiveDiskThresh ? { color: 'var(--warn)', fontWeight: 700 } : undefined);
       return <span className="mono" style={style}>{n.toFixed(0)}%</span>;
     }
     if (col === 'forward_top_speed') {
       if (val === null || val === undefined || val === '') return <span style={{ color: 'var(--soft)' }}>unknown</span>;
-      return <span className="mono">{Number(val)} m/s</span>;
+      const sChk = bot.checks?.speed;
+      return <span className="mono" style={sChk?.status === 'mismatch' ? { color: 'var(--crit)', fontWeight: 700 } : undefined} title={sChk?.detail}>{Number(val)} m/s</span>;
     }
     if (val === null || val === undefined || val === '') return <span style={{ color: 'var(--soft)' }}>—</span>;
     return <span className="mono">{String(val)}</span>;
@@ -310,7 +392,7 @@ export default function DashboardView({
           value={search}
           onChange={(e) => setSearch(e.target.value)}
           placeholder="Search bot ID or IP..."
-          style={{ minWidth: 190 }}
+          style={{ minWidth: 180 }}
           aria-label="Search bots"
         />
 
@@ -328,7 +410,7 @@ export default function DashboardView({
         </label>
 
         {fwComp ? (
-          <span className="v2-badge b-warn">
+          <span className="v2-badge b-bad">
             FW: {fwComp}
             <button
               type="button"
@@ -347,7 +429,7 @@ export default function DashboardView({
               value={selectedImportId || ''}
               onChange={(e) => onSelectImport(e.target.value)}
               aria-label="Choose saved import"
-              style={{ maxWidth: 280 }}
+              style={{ maxWidth: 260 }}
             >
               {imports.map((i) => <option key={i.id} value={i.id}>#{i.id} · {i.fileName} · {fmtDate(i.createdAt)}</option>)}
             </select>
@@ -383,13 +465,13 @@ export default function DashboardView({
           title="Click to filter bots with wrong/unreadable FW"
         >
           <div className="v2-kpi-label">FW differs</div>
-          <div className="v2-kpi-val" style={{ color: kpis.fw_differs ? 'var(--warn)' : 'var(--ok)' }}>{kpis.fw_differs}</div>
+          <div className="v2-kpi-val" style={{ color: kpis.fw_differs ? 'var(--crit)' : 'var(--ok)' }}>{kpis.fw_differs}</div>
           <div className="v2-kpi-sub"><span>wrong: {kpis.fw_wrong}</span><span>&middot;</span><span>unread: {kpis.fw_unreadable}</span></div>
         </button>
 
         <div className="v2-kpi">
           <div className="v2-kpi-label">Map not the usual</div>
-          <div className="v2-kpi-val" style={{ color: kpis.map_unusual ? 'var(--warn)' : 'var(--ok)' }}>{kpis.map_unusual}</div>
+          <div className="v2-kpi-val" style={{ color: kpis.map_unusual ? 'var(--crit)' : 'var(--ok)' }}>{kpis.map_unusual}</div>
           <div className="v2-kpi-sub">per-type md5 check</div>
         </div>
 
@@ -397,7 +479,7 @@ export default function DashboardView({
           <div className="v2-kpi-label">PLC configured</div>
           <div className="v2-kpi-val" style={{ color: 'var(--ok)' }}>{kpis.plc_yes}</div>
           <div className="v2-kpi-sub">
-            {badge(`no: ${kpis.plc_no}`, kpis.plc_no ? 'b-warn' : 'b-ok')}{' '}
+            {badge(`no: ${kpis.plc_no}`, kpis.plc_no ? 'b-bad' : 'b-ok')}{' '}
             {badge(`other: ${kpis.plc_other}`, 'b-unk')}
           </div>
         </div>
@@ -405,15 +487,21 @@ export default function DashboardView({
 
       {/* Main Dashboard Grid */}
       <section className="v2-dash-grid">
-        {/* Left: All bots | FW & VDA | Map | Alerts */}
+        {/* Left: All bots | Compliance | FW & VDA | Map | Alerts */}
         <div className="v2-card">
           <div className="v2-card-head">
             <div className="v2-subtabs">
               <button type="button" className={`v2-subtab${activeTab === 'all' ? ' active' : ''}`} onClick={() => setActiveTab('all')}>
                 All bots {badge(String(sortedBots.length), 'b-neu')}
               </button>
+              <button type="button" className={`v2-subtab${activeTab === 'compliance' ? ' active' : ''}`} onClick={() => setActiveTab('compliance')}>
+                Compliance {badge(
+                  compSummary.withMismatch ? `${compSummary.withMismatch} mismatch` : 'all match',
+                  compSummary.withMismatch ? 'b-bad' : 'b-ok'
+                )}
+              </button>
               <button type="button" className={`v2-subtab${activeTab === 'fw-vda' ? ' active' : ''}`} onClick={() => setActiveTab('fw-vda')}>
-                FW &amp; VDA {badge(fwVdaIssuesCount ? `${fwVdaIssuesCount} issue${fwVdaIssuesCount === 1 ? '' : 's'}` : 'all OK', fwVdaIssuesCount ? 'b-warn' : 'b-ok')}
+                FW &amp; VDA {badge(fwVdaIssuesCount ? `${fwVdaIssuesCount} issue${fwVdaIssuesCount === 1 ? '' : 's'}` : 'all OK', fwVdaIssuesCount ? 'b-bad' : 'b-ok')}
               </button>
               <button type="button" className={`v2-subtab${activeTab === 'map' ? ' active' : ''}`} onClick={() => setActiveTab('map')}>
                 Map
@@ -429,6 +517,16 @@ export default function DashboardView({
                 <button type="button" className="small" onClick={() => { if (tableWrapRef.current) tableWrapRef.current.scrollLeft -= 320; }}>&larr; Left</button>
                 <button type="button" className="small" onClick={() => { if (tableWrapRef.current) tableWrapRef.current.scrollLeft += 320; }}>Right &rarr;</button>
                 <button type="button" className="small" onClick={exportCsv}>Export CSV</button>
+              </div>
+            ) : null}
+
+            {activeTab === 'compliance' ? (
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
+                <label className="v2-chk">
+                  <input type="checkbox" checked={onlyMismatches} onChange={(e) => setOnlyMismatches(e.target.checked)} />
+                  Show only mismatches
+                </label>
+                <button type="button" className="small" onClick={exportComplianceCsv}>Export Compliance CSV</button>
               </div>
             ) : null}
           </div>
@@ -527,11 +625,89 @@ export default function DashboardView({
             </div>
           ) : null}
 
+          {/* Tab: Compliance Matrix */}
+          {activeTab === 'compliance' ? (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+              <div className="v2-comp-strip">
+                <button
+                  type="button"
+                  className={`v2-comp-pill${!onlyMismatches && !failCheckFilter ? ' active' : ''}`}
+                  onClick={() => { setOnlyMismatches(false); setFailCheckFilter(''); }}
+                >
+                  <span className="muted">Fully matching</span>
+                  <strong style={{ color: 'var(--ok)' }}>{compSummary.fullyMatching}</strong>
+                </button>
+                <button
+                  type="button"
+                  className={`v2-comp-pill${onlyMismatches && !failCheckFilter ? ' active' : ''}`}
+                  onClick={() => { setOnlyMismatches((v) => !v); setFailCheckFilter(''); }}
+                >
+                  <span className="muted">With mismatch</span>
+                  <strong style={{ color: compSummary.withMismatch ? 'var(--crit)' : 'var(--ok)' }}>{compSummary.withMismatch}</strong>
+                </button>
+                {CHECK_META.map((cm) => {
+                  const cnt = compSummary.perCheck[cm.key] || 0;
+                  const active = failCheckFilter === cm.key;
+                  return (
+                    <button
+                      key={cm.key}
+                      type="button"
+                      className={`v2-comp-pill${active ? ' active' : ''}`}
+                      onClick={() => setFailCheckFilter((prev) => (prev === cm.key ? '' : cm.key))}
+                      title={`Filter bots failing ${cm.label}`}
+                    >
+                      <span className="muted">{cm.label}</span>
+                      <strong style={{ color: cnt ? 'var(--crit)' : 'var(--ok)' }}>{cnt}</strong>
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div style={{ padding: '0 12px', display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                <span className="muted" style={{ fontSize: 12 }}>
+                  Baseline: <strong>{selectedBaseline?.name}</strong> · Showing <strong>{complianceBots.length}</strong> bot(s). Click any cell to compare actual vs expected.
+                </span>
+                {failCheckFilter ? (
+                  <button type="button" className="small" onClick={() => setFailCheckFilter('')}>
+                    Clear check filter
+                  </button>
+                ) : null}
+              </div>
+
+              <div className="v2-table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th className="sticky-col">Bot</th>
+                      <th>Type</th>
+                      {CHECK_META.map((cm) => (
+                        <th key={cm.key}>{cm.label}</th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {complianceBots.length === 0 ? (
+                      <tr><td colSpan={2 + CHECK_META.length} className="empty">No matching bots.</td></tr>
+                    ) : complianceBots.map((bot) => (
+                      <tr key={bot.id} onClick={() => setSelectedBotId(bot.id)}>
+                        <td className="sticky-col mono"><strong>{bot.id}</strong></td>
+                        <td>{bot.type}</td>
+                        {CHECK_META.map((cm) => (
+                          <td key={cm.key}>{complianceCellBadge(bot.checks?.[cm.key])}</td>
+                        ))}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          ) : null}
+
           {/* Tab: FW & VDA */}
           {activeTab === 'fw-vda' ? (
             <div style={{ padding: 12, display: 'flex', flexDirection: 'column', gap: 14 }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
-                <div className="muted">Per-type VDA &amp; FW baseline check (reachable bots). Click any bot chip to inspect full details.</div>
+                <div className="muted">Per-type VDA &amp; FW check against <strong>{selectedBaseline?.name}</strong>. Click any bot chip to inspect details.</div>
                 <label className="v2-chk">
                   <input type="checkbox" checked={showAllFwComps} onChange={(e) => setShowAllFwComps(e.target.checked)} />
                   Show matching FW components too
@@ -547,8 +723,8 @@ export default function DashboardView({
                   <div key={typ} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
                     <div className="kv-box">
                       <div className="kv-head" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
-                        <span>{typ} — VDA check (usual: {v.usual || 'none'})</span>
-                        <span>{badge(`right: ${v.match_count}`, 'b-ok')} {badge(`wrong: ${v.wrong_count}`, v.wrong_count ? 'b-warn' : 'b-ok')}</span>
+                        <span>{typ} — VDA check (expected: {v.usual || 'none'})</span>
+                        <span>{badge(`✓ right: ${v.match_count}`, 'b-ok')} {badge(`${v.wrong_count ? '✕' : '✓'} wrong: ${v.wrong_count}`, v.wrong_count ? 'b-bad' : 'b-ok')}</span>
                       </div>
                       <div style={{ overflowX: 'auto' }}>
                         <table>
@@ -558,7 +734,7 @@ export default function DashboardView({
                               <tr><td colSpan={4} className="empty">No reachable {typ} bots.</td></tr>
                             ) : v.versions.map((item) => (
                               <tr key={item.version}>
-                                <td>{item.is_usual ? badge('Right (usual)', 'b-ok') : badge('Wrong (differs)', 'b-warn')}</td>
+                                <td>{item.is_usual ? badge('✓ Match', 'b-ok') : badge('✕ Mismatch', 'b-bad')}</td>
                                 <td className="mono"><strong>{item.version}</strong></td>
                                 <td className="mono"><strong>{item.count}</strong></td>
                                 <td className="cell-wrap">
@@ -583,11 +759,11 @@ export default function DashboardView({
 
                     <div className="kv-box">
                       <div className="kv-head" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
-                        <span>{typ} — Firmware versions ({f.components.length} components)</span>
+                        <span>{typ} — Firmware versions ({f.components.length} checked components)</span>
                         <span>
-                          {badge(`all match: ${f.match_count}`, 'b-ok')}{' '}
-                          {badge(`differs: ${f.differs_count}`, f.differs_count ? 'b-warn' : 'b-ok')}{' '}
-                          {f.unreadable_count ? badge(`unreadable: ${f.unreadable_count}`, 'b-warn') : null}
+                          {badge(`✓ match: ${f.match_count}`, 'b-ok')}{' '}
+                          {badge(`${f.differs_count ? '✕' : '✓'} mismatch: ${f.differs_count}`, f.differs_count ? 'b-bad' : 'b-ok')}{' '}
+                          {f.unreadable_count ? badge(`? unreadable: ${f.unreadable_count}`, 'b-warn') : null}
                         </span>
                       </div>
 
@@ -595,7 +771,7 @@ export default function DashboardView({
                         <div style={{ padding: 10, borderBottom: '1px solid var(--line)', display: 'flex', flexDirection: 'column', gap: 8 }}>
                           {f.differs_bots.length > 0 ? (
                             <div>
-                              <div style={{ fontSize: 12, fontWeight: 700, marginBottom: 5, color: 'var(--warn)' }}>
+                              <div style={{ fontSize: 12, fontWeight: 700, marginBottom: 5, color: 'var(--crit)' }}>
                                 Bots with wrong FW ({f.differs_bots.length}):
                               </div>
                               <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
@@ -606,8 +782,8 @@ export default function DashboardView({
                                     </button>
                                     <span className="chip-list">
                                       {b.fw_diffs.map((df) => (
-                                        <span key={df.component} className="v2-badge b-warn">
-                                          {df.component}: {df.value} (usual: {df.usual})
+                                        <span key={df.component} className="v2-badge b-bad">
+                                          {df.component}: {df.value} (expected: {df.usual})
                                         </span>
                                       ))}
                                     </span>
@@ -632,13 +808,13 @@ export default function DashboardView({
 
                       <div style={{ overflowX: 'auto' }}>
                         <table>
-                          <thead><tr><th>FW Component</th><th>Check</th><th>Right (Usual) Version</th><th>Wrong / Differing Versions &amp; Bots</th></tr></thead>
+                          <thead><tr><th>FW Component</th><th>Check</th><th>Expected Version</th><th>Mismatch Versions &amp; Bots</th></tr></thead>
                           <tbody>
                             {compsToShow.length === 0 ? (
                               <tr>
                                 <td colSpan={4} className="empty" style={{ color: 'var(--ok)', fontWeight: 600 }}>
                                   {f.components.length === 0
-                                    ? `No fw.PTS.basic_info.versions.* columns present in this import for ${typ}.`
+                                    ? `No FW components configured/present for ${typ}.`
                                     : `All ${f.components.length} FW components match across all ${f.readable_count} readable ${typ} bots. Toggle "Show matching FW components too" above to view expected versions.`}
                                 </td>
                               </tr>
@@ -647,12 +823,12 @@ export default function DashboardView({
                               return (
                                 <tr key={c.component}>
                                   <td className="mono"><strong>{c.component}</strong></td>
-                                  <td>{c.has_diff ? badge(`${c.wrong_count} wrong`, 'b-warn') : badge('all match', 'b-ok')}</td>
+                                  <td>{c.has_diff ? badge(`✕ ${c.wrong_count} wrong`, 'b-bad') : badge('✓ match', 'b-ok')}</td>
                                   <td className="mono">{badge(c.usual, 'b-ok')} <span className="muted">({c.usual_count})</span></td>
                                   <td className="cell-wrap">
                                     {wrongVariants.length === 0 ? <span className="muted">None</span> : wrongVariants.map((vr) => (
                                       <div key={vr.value} style={{ marginBottom: 4 }}>
-                                        {badge(`${vr.value} (${vr.count})`, 'b-warn')}{' '}
+                                        {badge(`${vr.value} (${vr.count})`, 'b-bad')}{' '}
                                         <span>
                                           {vr.bots.map((b) => (
                                             <button key={b.id} type="button" className="bot-chip" onClick={() => setSelectedBotId(b.id)} style={{ marginRight: 4 }}>
@@ -683,7 +859,7 @@ export default function DashboardView({
                 const mt = fleet.map_tables[typ];
                 return (
                   <div key={typ} className="kv-box">
-                    <div className="kv-head">{typ} maps (usual md5: {mt.usual_md5 || 'none'})</div>
+                    <div className="kv-head">{typ} maps (expected md5: {mt.usual_md5 || 'none'})</div>
                     <div style={{ overflowX: 'auto' }}>
                       <table>
                         <thead><tr><th>Group</th><th>map_md5</th><th>Bots</th><th>Size</th><th>Modified range</th><th>Bot IDs</th></tr></thead>
@@ -692,8 +868,8 @@ export default function DashboardView({
                             <tr><td colSpan={6} className="empty">No reachable {typ} bots.</td></tr>
                           ) : mt.distinct_maps.map((m) => (
                             <tr key={`${m.map_md5}-${m.map_group}`}>
-                              <td>{badge(m.map_group, m.is_usual ? 'b-ok' : 'b-warn')}</td>
-                              <td className="mono">{m.map_md5} {m.is_usual ? badge('usual', 'b-ok') : null}</td>
+                              <td>{badge(m.map_group, m.is_usual ? 'b-ok' : 'b-bad')}</td>
+                              <td className="mono">{m.map_md5} {m.is_usual ? badge('✓ expected', 'b-ok') : null}</td>
                               <td className="mono"><strong>{m.count}</strong></td>
                               <td className="mono">{m.size_bytes !== null ? `${m.size_bytes.toLocaleString()} B` : 'unknown'}</td>
                               <td className="mono">{m.modified_range}</td>
@@ -737,7 +913,7 @@ export default function DashboardView({
             </div>
           ) : null}
 
-          {/* Tab: Alerts (NO Status column) */}
+          {/* Tab: Alerts (derived directly from Compliance comparison, NO Status column) */}
           {activeTab === 'alerts' ? (
             <div className="v2-table-wrap">
               <table>
@@ -758,11 +934,11 @@ export default function DashboardView({
                       <td className="sticky-col mono"><strong>{b.id}</strong></td>
                       <td>{b.type}</td>
                       <td className="mono">{b.ip}</td>
-                      <td>{b.has_critical ? badge('critical', 'b-crit') : badge('warning', 'b-warn')}</td>
+                      <td>{b.has_critical ? badge('✕ critical', 'b-bad') : badge('? warning', 'b-warn')}</td>
                       <td className="cell-wrap">
                         <div className="chip-list">
                           {b.alerts.map((a, i) => (
-                            <span key={i} className={`v2-badge ${a.severity === 'critical' ? 'b-crit' : 'b-warn'}`}>{a.text}</span>
+                            <span key={i} className={`v2-badge ${a.severity === 'critical' ? 'b-bad' : 'b-warn'}`}>{a.text}</span>
                           ))}
                         </div>
                       </td>
@@ -793,7 +969,7 @@ export default function DashboardView({
                   title={`Click to filter by ${bar.version}`}
                 >
                   <div className="v2-bar-label mono">{bar.version}</div>
-                  <div className="v2-bar-track"><div className={`v2-bar-fill ${bar.isWrong ? 'f-warn' : 'f-ok'}`} style={{ width: `${bar.pct}%` }} /></div>
+                  <div className="v2-bar-track"><div className={`v2-bar-fill ${bar.isWrong ? 'f-crit' : 'f-ok'}`} style={{ width: `${bar.pct}%` }} /></div>
                   <div className="v2-bar-val">{bar.count}</div>
                 </button>
               ))}
@@ -807,7 +983,7 @@ export default function DashboardView({
             </div>
             <div className="v2-chart-body">
               {fwBars.length === 0 ? (
-                <div style={{ fontSize: 12, color: 'var(--ok)', fontWeight: 600 }}>All readable FW components match usual.</div>
+                <div style={{ fontSize: 12, color: 'var(--ok)', fontWeight: 600 }}>All checked FW components match baseline.</div>
               ) : fwBars.map((bar) => (
                 <button
                   key={bar.component}
@@ -817,7 +993,7 @@ export default function DashboardView({
                   title={`Click to filter bots where ${bar.component} differs`}
                 >
                   <div className="v2-bar-label mono">{bar.component}</div>
-                  <div className="v2-bar-track"><div className="v2-bar-fill f-warn" style={{ width: `${bar.pct}%` }} /></div>
+                  <div className="v2-bar-track"><div className="v2-bar-fill f-crit" style={{ width: `${bar.pct}%` }} /></div>
                   <div className="v2-bar-val">{bar.count}</div>
                 </button>
               ))}
@@ -829,14 +1005,15 @@ export default function DashboardView({
       <BotDetailDrawer
         bot={selectedBot}
         baselines={fleet.baselines}
+        baselineName={selectedBaseline?.name}
         onClose={() => setSelectedBotId(null)}
       />
 
       <TableSettingsDrawer
         open={settingsOpen}
         onClose={() => setSettingsOpen(false)}
-        diskThresh={diskThresh}
-        ramThresh={ramThresh}
+        diskThresh={effectiveDiskThresh}
+        ramThresh={effectiveRamThresh}
         onApplyThresholds={handleApplyThresholds}
         catalog={fleet.columns_catalog}
         visibleCols={visibleCols}

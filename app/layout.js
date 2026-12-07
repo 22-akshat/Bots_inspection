@@ -1,19 +1,22 @@
 import './globals.css';
+import { BaselineProvider } from '@/components/BaselineContext';
 import Nav from '@/components/Nav';
 
 export const metadata = {
   title: 'Bot Fleet Check',
-  description: 'Compare bot_details imports against baseline 1.0 and see what changed.',
+  description: 'Compare bot_details imports against defined fleet baselines and inspect compliance.',
 };
 
 export default function RootLayout({ children }) {
   return (
     <html lang="en">
       <body>
-        <div className="wrap">
-          <Nav />
-          {children}
-        </div>
+        <BaselineProvider>
+          <div className="wrap">
+            <Nav />
+            {children}
+          </div>
+        </BaselineProvider>
       </body>
     </html>
   );

@@ -1,4 +1,5 @@
 import { prisma } from '@/lib/db';
+import { requireAuth } from '@/lib/auth';
 import { handle } from '@/lib/http';
 import { getImport, deleteImport } from '@/lib/service';
 
@@ -10,4 +11,7 @@ export const GET = handle(async (req, { params }) => {
   return res;
 });
 
-export const DELETE = handle((req, { params }) => deleteImport(prisma, params.id));
+export const DELETE = handle((req, { params }) => {
+  requireAuth(req);
+  return deleteImport(prisma, params.id);
+});

@@ -1,6 +1,7 @@
 'use client';
 import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
+import { useBaselines } from '@/components/BaselineContext';
 import TrendChart from '@/components/TrendChart';
 import { EmptyState, Msg } from '@/components/ui';
 import { DEFAULT_DISK_THRESHOLD, DEFAULT_RAM_THRESHOLD, analyzeFleetV2 } from '@/lib/fleet-v2';
@@ -8,17 +9,18 @@ import { useApi, fmtDate } from '@/lib/useApi';
 
 export default function Analysis() {
   const imports = useApi('/api/imports');
+  const { selectedBaseline } = useBaselines();
   const [sel, setSel] = useState('');
   const [typeFilter, setTypeFilter] = useState('all');
-  const [diskThresh, setDiskThresh] = useState(DEFAULT_DISK_THRESHOLD);
-  const [ramThresh, setRamThresh] = useState(DEFAULT_RAM_THRESHOLD);
+  const [diskOverride, setDiskOverride] = useState(null);
+  const [ramOverride, setRamOverride] = useState(null);
 
   useEffect(() => {
     try {
       const d = Number(localStorage.getItem('bfc_disk_thresh_v2'));
       const r = Number(localStorage.getItem('bfc_ram_thresh_v2'));
-      if (Number.isFinite(d) && d > 0) setDiskThresh(d);
-      if (Number.isFinite(r) && r > 0) setRamThresh(r);
+      if (Number.isFinite(d) && d > 0) setDiskOverride(d);
+      if (Number.isFinite(r) && r > 0) setRamOverride(r);
     } catch {}
   }, []);
 
@@ -27,9 +29,17 @@ export default function Analysis() {
   const snap = useApi(cur ? '/api/imports/' + cur : null);
 
   const fleet = useMemo(
-    () => (snap.data ? analyzeFleetV2(snap.data.records, { diskThresh, ramThresh }) : null),
-    [snap.data, diskThresh, ramThresh]
+    () => (snap.data ? analyzeFleetV2(snap.data.records, {
+      baseline: selectedBaseline,
+      importCreatedAt: snap.data.import?.createdAt,
+      diskThresh: diskOverride ?? undefined,
+      ramThresh: ramOverride ?? undefined,
+    }) : null),
+    [snap.data, selectedBaseline, diskOverride, ramOverride]
   );
+
+  const diskThresh = diskOverride ?? selectedBaseline?.htm?.thresholds?.diskPct ?? DEFAULT_DISK_THRESHOLD;
+  const ramThresh = ramOverride ?? selectedBaseline?.htm?.thresholds?.ramPct ?? DEFAULT_RAM_THRESHOLD;
 
   const view = useMemo(() => {
     if (!fleet) return null;

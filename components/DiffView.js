@@ -1,10 +1,43 @@
 'use client';
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import Link from 'next/link';
+import { useBaselines } from './BaselineContext';
 import { FleetTabs, Tiles, BotChips } from './ui';
+import { CHECK_META, analyzeFleetV2 } from '@/lib/fleet-v2';
 
-export default function DiffView({ diff }) {
+export default function DiffView({ diff, fromRecords = null, toRecords = null, fromImport = null, toImport = null }) {
   const [fleet, setFleet] = useState('ALL');
+  const { selectedBaseline } = useBaselines();
+
+  const complianceDiff = useMemo(() => {
+    if (!fromRecords || !toRecords || !selectedBaseline) return null;
+    const prevModel = analyzeFleetV2(fromRecords, { baseline: selectedBaseline, importCreatedAt: fromImport?.createdAt });
+    const nextModel = analyzeFleetV2(toRecords, { baseline: selectedBaseline, importCreatedAt: toImport?.createdAt });
+    const prevMap = new Map(prevModel.bots.map((b) => [b.id, b]));
+    const toMismatch = [];
+    const toMatch = [];
+    let stillMismatch = 0;
+    let stillMatch = 0;
+
+    for (const b of nextModel.bots) {
+      if (fleet !== 'ALL' && b.type !== fleet) continue;
+      const p = prevMap.get(b.id);
+      if (!p || p.is_dead || b.is_dead) continue;
+      if (p.complianceStatus === 'match' && b.complianceStatus === 'mismatch') {
+        const failedChecks = CHECK_META.filter((c) => b.checks?.[c.key]?.status === 'mismatch').map((c) => c.label);
+        toMismatch.push({ id: b.id, type: b.type, ip: b.ip, failedChecks });
+      } else if (p.complianceStatus === 'mismatch' && b.complianceStatus === 'match') {
+        const fixedChecks = CHECK_META.filter((c) => p.checks?.[c.key]?.status === 'mismatch').map((c) => c.label);
+        toMatch.push({ id: b.id, type: b.type, ip: b.ip, fixedChecks });
+      } else if (b.complianceStatus === 'mismatch') {
+        stillMismatch++;
+      } else if (b.complianceStatus === 'match') {
+        stillMatch++;
+      }
+    }
+    return { toMismatch, toMatch, stillMismatch, stillMatch };
+  }, [fromRecords, toRecords, fromImport?.createdAt, toImport?.createdAt, selectedBaseline, fleet]);
+
   const s = fleet === 'ALL' || !diff.byType?.[fleet] ? diff.summary : diff.byType[fleet];
   const typeOfId = new Map(diff.changedBots.map((b) => [b.id, b.type]));
   const groups = fleet === 'ALL' ? diff.groups : diff.groups.filter((g) => g.type === fleet);
@@ -32,9 +65,53 @@ export default function DiffView({ diff }) {
       <FleetTabs value={fleet} onChange={setFleet} counts={tabCounts} />
       <Tiles items={[['Bots compared', s.compared], ['Bots with changes', s.changedBots, s.changedBots > 0], ['Unchanged', s.unchanged], ['New bots', s.added]]} />
 
+      {complianceDiff ? (
+        <section className="sec">
+          <h2>Baseline compliance transitions ({selectedBaseline?.name})</h2>
+          <Tiles items={[
+            ['Match → Mismatch', complianceDiff.toMismatch.length, complianceDiff.toMismatch.length > 0],
+            ['Mismatch → Match', complianceDiff.toMatch.length],
+            ['Still Mismatch', complianceDiff.stillMismatch],
+            ['Still Match', complianceDiff.stillMatch],
+          ]} />
+          <div className="grid2">
+            <div className="card">
+              <strong style={{ color: 'var(--crit)' }}>Match &rarr; Mismatch ({complianceDiff.toMismatch.length})</strong>
+              {complianceDiff.toMismatch.length === 0 ? (
+                <p className="muted" style={{ marginTop: 6 }}>No bots regressed from Match to Mismatch.</p>
+              ) : (
+                <div style={{ marginTop: 8, display: 'flex', flexDirection: 'column', gap: 6 }}>
+                  {complianceDiff.toMismatch.map((b) => (
+                    <div key={b.id} style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}>
+                      <Link className="bot-chip" href={'/bots/' + encodeURIComponent(b.id)}>{b.id} ({b.type})</Link>
+                      <span className="v2-badge b-bad">✕ {b.failedChecks.join(', ')}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+            <div className="card">
+              <strong style={{ color: 'var(--ok)' }}>Mismatch &rarr; Match ({complianceDiff.toMatch.length})</strong>
+              {complianceDiff.toMatch.length === 0 ? (
+                <p className="muted" style={{ marginTop: 6 }}>No bots moved from Mismatch to Match.</p>
+              ) : (
+                <div style={{ marginTop: 8, display: 'flex', flexDirection: 'column', gap: 6 }}>
+                  {complianceDiff.toMatch.map((b) => (
+                    <div key={b.id} style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}>
+                      <Link className="bot-chip" href={'/bots/' + encodeURIComponent(b.id)}>{b.id} ({b.type})</Link>
+                      <span className="v2-badge b-ok">✓ Fixed: {b.fixedChecks.join(', ')}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        </section>
+      ) : null}
+
       <section className="sec">
         <h2>Version moves and setting changes</h2>
-        <p className="muted">Bots that changed in the same way are grouped together. Bots that are dead_bot in either import only report their status.</p>
+        <p className="muted">Bots that changed in the same way are grouped together. Bots that are dead_bot in either import only report reachability.</p>
         {groups.length === 0 ? <p className="muted">No version or setting changes.</p> : (
           <div className="tablewrap">
             <table>

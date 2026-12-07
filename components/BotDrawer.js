@@ -2,9 +2,16 @@
 import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { FW_VERSIONS_PREFIX } from '@/lib/constants';
-import { classifyColumnGroup } from '@/lib/fleet-v2';
+import { CHECK_META, classifyColumnGroup } from '@/lib/fleet-v2';
 
-export function BotDetailDrawer({ bot, baselines, onClose }) {
+function statusBadge(status, text) {
+  if (status === 'match') return <span className="v2-badge b-ok"><span aria-hidden="true">✓</span> {text || 'Match'}</span>;
+  if (status === 'mismatch') return <span className="v2-badge b-bad"><span aria-hidden="true">✕</span> {text || 'Mismatch'}</span>;
+  if (status === 'unknown') return <span className="v2-badge b-warn"><span aria-hidden="true">?</span> {text || 'Unknown'}</span>;
+  return <span className="v2-badge b-unk"><span aria-hidden="true">—</span> {text || 'No data'}</span>;
+}
+
+export function BotDetailDrawer({ bot, baselines, baselineName, onClose }) {
   useEffect(() => {
     if (!bot) return undefined;
     const onKey = (e) => { if (e.key === 'Escape') onClose(); };
@@ -28,20 +35,7 @@ export function BotDetailDrawer({ bot, baselines, onClose }) {
 
   if (!bot) return null;
 
-  const usualFw = baselines?.usual_fw?.[bot.type] || {};
-  const vdaBadge = bot.vda_status === 'match'
-    ? <span className="v2-badge b-ok">{bot.vda_version} (Right / usual)</span>
-    : bot.vda_status === 'differs'
-      ? <span className="v2-badge b-warn">{bot.vda_version} (Wrong — usual: {bot.usual_vda || 'unknown'})</span>
-      : <span className="v2-badge b-unk">{bot.vda_version}</span>;
-
-  const fwBadge = bot.fw_status === 'match'
-    ? <span className="v2-badge b-ok">All FW components match usual</span>
-    : bot.fw_status === 'unreadable'
-      ? <span className="v2-badge b-warn">FW unreadable</span>
-      : bot.fw_status === 'n/a'
-        ? <span className="v2-badge b-unk">n/a (SSH failed)</span>
-        : <span className="v2-badge b-warn">{bot.fw_diff_count} FW component(s) differ</span>;
+  const expectedFwMap = baselines?.expected_by_type?.[bot.type]?.fw || {};
 
   return (
     <>
@@ -59,10 +53,36 @@ export function BotDetailDrawer({ bot, baselines, onClose }) {
         </div>
         <div className="v2-drawer-body">
           <div className="kv-box">
-            <div className="kv-head">VDA &amp; FW check</div>
-            <div className="kv-grid">
-              <div className="kv-k">VDA version</div><div className="kv-v">{vdaBadge}</div>
-              <div className="kv-k">Firmware</div><div className="kv-v">{fwBadge}</div>
+            <div className="kv-head" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
+              <span>Baseline Compliance ({baselineName || 'Active'})</span>
+              {statusBadge(
+                bot.complianceStatus,
+                bot.complianceStatus === 'match'
+                  ? 'All Match'
+                  : (bot.complianceStatus === 'mismatch' ? 'Mismatch' : (bot.complianceStatus === 'unknown' ? 'Unknown' : 'No data'))
+              )}
+            </div>
+            <div style={{ overflowX: 'auto' }}>
+              <table className="v2-mini-table">
+                <thead>
+                  <tr><th>Check</th><th>Result</th><th>Actual</th><th>Expected</th></tr>
+                </thead>
+                <tbody>
+                  {CHECK_META.map((cm) => {
+                    const chk = bot.checks?.[cm.key];
+                    if (!chk) return null;
+                    const rowCls = chk.status === 'mismatch' ? 'kv-bad' : '';
+                    return (
+                      <tr key={cm.key} className={rowCls} title={chk.detail}>
+                        <td className="bold">{cm.label}</td>
+                        <td>{statusBadge(chk.status, chk.status === 'match' ? 'Match' : (chk.status === 'mismatch' ? 'Mismatch' : (chk.status === 'unknown' ? 'Unknown' : 'No data')))}</td>
+                        <td className="mono" style={{ whiteSpace: 'normal' }}>{chk.actual}</td>
+                        <td className="mono muted" style={{ whiteSpace: 'normal' }}>{chk.expected}</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
             </div>
           </div>
 
@@ -71,9 +91,9 @@ export function BotDetailDrawer({ bot, baselines, onClose }) {
             <div style={{ padding: '8px 10px', display: 'flex', flexWrap: 'wrap', gap: 6 }}>
               {bot.alerts.length
                 ? bot.alerts.map((a, i) => (
-                    <span key={i} className={`v2-badge ${a.severity === 'critical' ? 'b-crit' : 'b-warn'}`}>{a.text}</span>
+                    <span key={i} className={`v2-badge ${a.severity === 'critical' ? 'b-bad' : 'b-warn'}`}>{a.text}</span>
                   ))
-                : <span className="v2-badge b-ok">No active alerts</span>}
+                : <span className="v2-badge b-ok"><span aria-hidden="true">✓</span> No active alerts</span>}
             </div>
           </div>
 
@@ -83,8 +103,8 @@ export function BotDetailDrawer({ bot, baselines, onClose }) {
               <div className="kv-grid">
                 {bot.fw_diffs.map((df) => (
                   <div key={df.component} style={{ display: 'contents' }}>
-                    <div className="kv-k kv-diff mono">{df.component}</div>
-                    <div className="kv-v kv-diff mono">{df.value} <span className="muted">(usual: {df.usual})</span></div>
+                    <div className="kv-k kv-bad mono">{df.component}</div>
+                    <div className="kv-v kv-bad mono">{df.value} <span className="muted">(expected: {df.usual})</span></div>
                   </div>
                 ))}
               </div>
@@ -99,18 +119,19 @@ export function BotDetailDrawer({ bot, baselines, onClose }) {
                   let diffNote = '';
                   let isDiff = false;
                   if (grp === 'Firmware versions' && f.name.startsWith(FW_VERSIONS_PREFIX)) {
-                    const fullUsual = usualFw[f.name];
-                    if (fullUsual !== undefined && f.value !== fullUsual) {
+                    const comp = f.name.slice(FW_VERSIONS_PREFIX.length);
+                    const expVal = expectedFwMap[comp];
+                    if (expVal !== undefined && ((expVal === 'absent' && f.value !== '') || (expVal !== 'absent' && f.value !== expVal))) {
                       isDiff = true;
-                      diffNote = fullUsual || 'absent (not installed)';
+                      diffNote = expVal === 'absent' ? 'absent (not installed)' : expVal;
                     }
                   }
                   return (
                     <div key={f.name} style={{ display: 'contents' }}>
-                      <div className={`kv-k mono${isDiff ? ' kv-diff' : ''}`}>{f.name}</div>
-                      <div className={`kv-v mono${isDiff ? ' kv-diff' : ''}`}>
+                      <div className={`kv-k mono${isDiff ? ' kv-bad' : ''}`}>{f.name}</div>
+                      <div className={`kv-v mono${isDiff ? ' kv-bad' : ''}`}>
                         {f.value}
-                        {isDiff ? <span className="muted"> (usual: {diffNote})</span> : null}
+                        {isDiff ? <span className="muted"> (expected: {diffNote})</span> : null}
                       </div>
                     </div>
                   );
@@ -196,7 +217,7 @@ export function TableSettingsDrawer({
         <div className="v2-drawer-head">
           <div>
             <strong style={{ fontSize: 15 }}>Display &amp; Columns</strong>
-            <div className="muted">Thresholds &amp; column picker (saved in browser)</div>
+            <div className="muted">View thresholds &amp; column picker (saved in browser)</div>
           </div>
           <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
             <Link className="btn small" href="/settings">Baselines &amp; Extra Cols</Link>
@@ -205,7 +226,7 @@ export function TableSettingsDrawer({
         </div>
         <div className="v2-drawer-body">
           <div className="kv-box">
-            <div className="kv-head">Alert thresholds</div>
+            <div className="kv-head">Local override thresholds</div>
             <div style={{ padding: 10, display: 'flex', flexWrap: 'wrap', gap: 12, alignItems: 'center' }}>
               <label className="v2-chk">
                 Disk % &gt; <input type="number" min="1" max="100" value={diskVal} onChange={(e) => setDiskVal(e.target.value)} style={{ width: 72 }} />

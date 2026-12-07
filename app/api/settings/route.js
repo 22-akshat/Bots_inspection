@@ -1,4 +1,5 @@
 import { prisma } from '@/lib/db';
+import { requireAuth } from '@/lib/auth';
 import { handle } from '@/lib/http';
 import { getSettings, saveSettings } from '@/lib/service';
 
@@ -9,4 +10,7 @@ export const GET = handle((req) => {
   return getSettings(prisma, { includeExcelColumns: u.searchParams.get('includeColumns') === '1' });
 });
 
-export const PUT = handle(async (req) => saveSettings(prisma, await req.json()));
+export const PUT = handle(async (req) => {
+  requireAuth(req);
+  return saveSettings(prisma, await req.json());
+});
