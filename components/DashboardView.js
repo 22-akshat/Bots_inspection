@@ -1,277 +1,524 @@
 'use client';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
-import BotTable from './BotTable';
-import { Bars, Msg } from './ui';
+import { BotDetailDrawer, TableSettingsDrawer } from './BotDrawer';
+import {
+  COLUMN_LABELS,
+  CRITICAL_DISK_PCT,
+  DEFAULT_DISK_THRESHOLD,
+  DEFAULT_RAM_THRESHOLD,
+  DEFAULT_VISIBLE_COLUMNS,
+  analyzeFleetV2,
+  compareIds,
+  computeKpisV2,
+} from '@/lib/fleet-v2';
+import { downloadBlob } from '@/lib/download';
 import { fmtDate } from '@/lib/useApi';
 
-const EMPTY_FILTERS = {
-  vda: null,
-  model: null,
-  mapGroup: null,
-  onlyOffBaseline: false,
-};
+const LS_COLS_KEY = 'bfc_next_visible_cols_v2';
+const LS_DISK_KEY = 'bfc_disk_thresh_v2';
+const LS_RAM_KEY = 'bfc_ram_thresh_v2';
 
-const FACETS = [
-  { key: 'vda', title: 'VDA version', get: (b) => b.vdaKey },
-  { key: 'model', title: 'Model', get: (b) => b.model },
-  { key: 'mapGroup', title: 'Map group', get: (b) => b.mapGroupKey },
-];
-
-function toneFor(facetKey, val, vdaMode) {
-  if (facetKey === 'vda') {
-    if (val === 'No response') return 'warn';
-    if (vdaMode && val !== vdaMode && val !== '(blank)') return 'info';
-    return 'accent';
-  }
-  if (facetKey === 'model') {
-    if (val.toUpperCase().startsWith('HTM')) return 'accent';
-    if (val.toUpperCase().startsWith('VTM')) return 'info';
-    return 'muted';
-  }
-  if (facetKey === 'mapGroup') {
-    return val === 'none' ? 'warn' : 'accent';
-  }
-  return 'accent';
+function badge(text, cls, title = '') {
+  return <span className={`v2-badge ${cls}`} title={title || undefined}>{text}</span>;
 }
 
-function badgeFor(facetKey, val, vdaMode) {
-  if (facetKey !== 'vda') return null;
-  if (val === 'No response') return null;
-  if (vdaMode && val === vdaMode) return 'main';
-  if (vdaMode && val !== '(blank)') return 'outlier';
-  return null;
+function getCellValue(bot, col) {
+  if (col === 'fw_differs') return bot.fw_differs;
+  if (col in bot && col !== 'raw_row') return bot[col];
+  return bot.raw_row?.[col] ?? '';
 }
 
-function matchesSearch(b, query) {
-  const q = query.trim().toLowerCase();
-  if (!q) return true;
-  return [b.id, b.ip, b.model, b.vdaKey, b.mapGroupKey, b.rec.map_status]
-    .some((v) => v && String(v).toLowerCase().includes(q));
-}
-
-function matchesFilters(b, filters, skipKey = null) {
-  for (const f of FACETS) {
-    if (f.key !== skipKey && filters[f.key] !== null && f.get(b) !== filters[f.key]) return false;
+function compareSortVal(av, bv, sortCol, dir) {
+  const mul = dir === 'asc' ? 1 : -1;
+  if (sortCol === 'id') return compareIds(av, bv) * mul;
+  const aEmpty = av === null || av === undefined || av === '' || av === 'unknown' || av === 'n/a';
+  const bEmpty = bv === null || bv === undefined || bv === '' || bv === 'unknown' || bv === 'n/a';
+  if (aEmpty && bEmpty) return 0;
+  if (aEmpty) return 1;
+  if (bEmpty) return -1;
+  if (typeof av === 'number' && typeof bv === 'number') return (av - bv) * mul;
+  const an = Number(av);
+  const bn = Number(bv);
+  if (Number.isFinite(an) && Number.isFinite(bn) && /^[-+]?\d+(?:\.\d+)?$/.test(String(av).trim()) && /^[-+]?\d+(?:\.\d+)?$/.test(String(bv).trim())) {
+    return (an - bn) * mul;
   }
-  if (filters.onlyOffBaseline && !(b.bad && b.bad.length > 0)) return false;
-  return true;
-}
-
-function countBy(list, getter) {
-  const m = new Map();
-  for (const item of list) {
-    const k = getter(item);
-    m.set(k, (m.get(k) || 0) + 1);
-  }
-  return m;
-}
-
-function sortFacetKeys(facetKey, totals) {
-  return [...totals.keys()].sort((a, b) => {
-    const aTail = a === 'No response' || a === 'none' || a === '(blank)';
-    const bTail = b === 'No response' || b === 'none' || b === '(blank)';
-    if (aTail !== bTail) return aTail ? 1 : -1;
-    return (totals.get(b) - totals.get(a)) || a.localeCompare(b, undefined, { numeric: true });
-  });
+  return String(av).localeCompare(String(bv), undefined, { numeric: true, sensitivity: 'base' }) * mul;
 }
 
 export default function DashboardView({
-  model,
-  baselines,
+  records,
   importInfo,
   imports = null,
   selectedImportId = '',
   onSelectImport = null,
-  previousId,
-  onExport,
+  previousId = null,
+  onExport = null,
 }) {
-  const [filters, setFilters] = useState(EMPTY_FILTERS);
-  const [q, setQ] = useState('');
-  const [showMismatches, setShowMismatches] = useState(false);
+  const [typeFilter, setTypeFilter] = useState('all');
+  const [vdaFilter, setVdaFilter] = useState('all');
+  const [search, setSearch] = useState('');
+  const [onlyVda, setOnlyVda] = useState(false);
+  const [onlyFw, setOnlyFw] = useState(false);
+  const [onlyAlerts, setOnlyAlerts] = useState(false);
+  const [fwComp, setFwComp] = useState('');
+  const [activeTab, setActiveTab] = useState('all');
+  const [showAllFwComps, setShowAllFwComps] = useState(false);
+  const [sort, setSort] = useState({ col: 'id', dir: 'asc' });
 
-  const c = model.counts;
-  const nHtm = Object.keys(baselines.htm).length;
-  const nVtm = Object.keys(baselines.vtm).length;
+  const [diskThresh, setDiskThresh] = useState(DEFAULT_DISK_THRESHOLD);
+  const [ramThresh, setRamThresh] = useState(DEFAULT_RAM_THRESHOLD);
+  const [visibleCols, setVisibleCols] = useState(DEFAULT_VISIBLE_COLUMNS);
+  const [selectedBotId, setSelectedBotId] = useState(null);
+  const [settingsOpen, setSettingsOpen] = useState(false);
 
-  const baseOrder = useMemo(() => {
-    const out = {};
-    for (const f of FACETS) {
-      const totals = countBy(model.bots, f.get);
-      out[f.key] = { totals, keys: sortFacetKeys(f.key, totals) };
+  const topScrollRef = useRef(null);
+  const tableWrapRef = useRef(null);
+  const tableRef = useRef(null);
+  const syncingRef = useRef(false);
+  const dragRef = useRef(null);
+
+  useEffect(() => {
+    try {
+      const savedCols = JSON.parse(localStorage.getItem(LS_COLS_KEY) || 'null');
+      if (Array.isArray(savedCols) && savedCols.length) {
+        const cleaned = savedCols.filter((c) => c !== 'bot_status');
+        if (cleaned.length) setVisibleCols(cleaned.includes('id') ? cleaned : ['id', ...cleaned]);
+      }
+      const d = Number(localStorage.getItem(LS_DISK_KEY));
+      const r = Number(localStorage.getItem(LS_RAM_KEY));
+      if (Number.isFinite(d) && d > 0) setDiskThresh(d);
+      if (Number.isFinite(r) && r > 0) setRamThresh(r);
+    } catch {
+      // ignore localStorage errors
     }
-    return out;
-  }, [model.bots]);
+  }, []);
 
-  const searchedBots = useMemo(
-    () => model.bots.filter((b) => matchesSearch(b, q)),
-    [model.bots, q]
+  const fleet = useMemo(
+    () => analyzeFleetV2(records || [], { diskThresh, ramThresh }),
+    [records, diskThresh, ramThresh]
   );
 
-  const visibleBots = useMemo(
-    () => searchedBots.filter((b) => matchesFilters(b, filters)),
-    [searchedBots, filters]
+  const typeCounts = useMemo(() => {
+    let htm = 0;
+    let vtm = 0;
+    for (const b of fleet.bots) {
+      if (b.type === 'HTM') htm++;
+      else if (b.type === 'VTM') vtm++;
+    }
+    return { total: fleet.bots.length, htm, vtm };
+  }, [fleet.bots]);
+
+  const vdaOptions = useMemo(() => {
+    const scope = fleet.bots.filter((b) => typeFilter === 'all' || b.type === typeFilter);
+    const counts = new Map();
+    for (const b of scope) counts.set(b.vda_version, (counts.get(b.vda_version) || 0) + 1);
+    return {
+      total: scope.length,
+      items: [...counts.entries()].sort((a, b) => b[1] - a[1]),
+    };
+  }, [fleet.bots, typeFilter]);
+
+  useEffect(() => {
+    if (vdaFilter !== 'all' && !vdaOptions.items.some(([v]) => v === vdaFilter)) {
+      setVdaFilter('all');
+    }
+  }, [vdaOptions, vdaFilter]);
+
+  // Single source of truth for KPIs + downstream filtering
+  const scopedBots = useMemo(
+    () => fleet.bots.filter((b) => (typeFilter === 'all' || b.type === typeFilter) && (vdaFilter === 'all' || b.vda_version === vdaFilter)),
+    [fleet.bots, typeFilter, vdaFilter]
   );
 
-  const facetRows = useMemo(() => {
-    const out = {};
-    for (const f of FACETS) {
-      const pool = searchedBots.filter((b) => matchesFilters(b, filters, f.key));
-      const counts = countBy(pool, f.get);
-      const { totals, keys } = baseOrder[f.key];
-      out[f.key] = keys.map((val) => ({
-        value: val,
-        count: counts.get(val) || 0,
-        total: totals.get(val) || 0,
-        tone: toneFor(f.key, val, model.vdaMode),
-        badge: badgeFor(f.key, val, model.vdaMode),
-      }));
-    }
-    return out;
-  }, [searchedBots, filters, baseOrder, model.vdaMode]);
+  const kpis = useMemo(() => computeKpisV2(scopedBots), [scopedBots]);
 
-  function toggleFacet(key, value) {
-    setFilters((prev) => ({ ...prev, [key]: prev[key] === value ? null : value }));
-  }
-
-  function clearAll() {
-    setFilters(EMPTY_FILTERS);
-    setQ('');
-  }
-
-  const activeChips = [];
-  for (const f of FACETS) {
-    if (filters[f.key] !== null) {
-      activeChips.push({ key: f.key, label: `${f.title}: ${filters[f.key]}`, clear: () => toggleFacet(f.key, filters[f.key]) });
-    }
-  }
-  if (filters.onlyOffBaseline) {
-    activeChips.push({
-      key: 'onlyOffBaseline',
-      label: 'Off baseline only',
-      clear: () => setFilters((p) => ({ ...p, onlyOffBaseline: false })),
+  const filteredBots = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return scopedBots.filter((b) => {
+      if (onlyAlerts && b.alert_count === 0) return false;
+      if (onlyFw && !(b.fw_diff_count > 0 || b.fw_status === 'unreadable')) return false;
+      if (onlyVda && !b.vda_unusual) return false;
+      if (fwComp && !b.fw_diff_components.includes(fwComp)) return false;
+      if (q && !b.id.toLowerCase().includes(q) && !b.ip.toLowerCase().includes(q)) return false;
+      return true;
     });
+  }, [scopedBots, search, onlyAlerts, onlyFw, onlyVda, fwComp]);
+
+  const sortedBots = useMemo(
+    () => [...filteredBots].sort((a, b) => compareSortVal(getCellValue(a, sort.col), getCellValue(b, sort.col), sort.col, sort.dir)),
+    [filteredBots, sort]
+  );
+
+  const alertBots = useMemo(() => {
+    return filteredBots
+      .filter((b) => b.alert_count > 0)
+      .sort((a, b) => (a.has_critical !== b.has_critical ? (a.has_critical ? -1 : 1) : b.alert_count - a.alert_count));
+  }, [filteredBots]);
+
+  const vdaBars = useMemo(() => {
+    const reach = fleet.bots.filter((b) => !b.is_dead && (typeFilter === 'all' || b.type === typeFilter));
+    const counts = new Map();
+    const anyWrong = new Set();
+    for (const b of reach) {
+      counts.set(b.vda_version, (counts.get(b.vda_version) || 0) + 1);
+      if (b.vda_unusual || b.vda_status !== 'match') anyWrong.add(b.vda_version);
+    }
+    const items = [...counts.entries()].sort((a, b) => b[1] - a[1]);
+    const max = Math.max(1, ...items.map((x) => x[1]));
+    return items.map(([ver, cnt]) => ({ version: ver, count: cnt, pct: (cnt / max) * 100, isWrong: anyWrong.has(ver) }));
+  }, [fleet.bots, typeFilter]);
+
+  const fwBars = useMemo(() => {
+    const reach = fleet.bots.filter((b) => !b.is_dead && (typeFilter === 'all' || b.type === typeFilter));
+    const counts = new Map();
+    for (const b of reach) {
+      for (const comp of b.fw_diff_components) counts.set(comp, (counts.get(comp) || 0) + 1);
+    }
+    const items = [...counts.entries()].sort((a, b) => b[1] - a[1]);
+    const max = Math.max(1, ...items.map((x) => x[1]));
+    return items.map(([comp, cnt]) => ({ component: comp, count: cnt, pct: (cnt / max) * 100 }));
+  }, [fleet.bots, typeFilter]);
+
+  const activeTypes = typeFilter === 'all' ? ['HTM', 'VTM'] : [typeFilter];
+  const fwVdaIssuesCount = activeTypes.reduce((acc, typ) => {
+    const r = fleet.fw_vda_report[typ];
+    return acc + r.vda.wrong_count + r.fw.differs_count + r.fw.unreadable_count;
+  }, 0);
+
+  const selectedBot = useMemo(
+    () => (selectedBotId ? fleet.bots.find((b) => b.id === selectedBotId) || null : null),
+    [fleet.bots, selectedBotId]
+  );
+
+  // Keep synced horizontal scrollbar width updated
+  useEffect(() => {
+    if (activeTab !== 'all') return;
+    const tbl = tableRef.current;
+    const topInner = topScrollRef.current?.firstElementChild;
+    if (tbl && topInner) topInner.style.width = `${tbl.scrollWidth}px`;
+  }, [sortedBots, visibleCols, activeTab]);
+
+  function toggleSort(col) {
+    setSort((prev) => (prev.col === col ? { col, dir: prev.dir === 'asc' ? 'desc' : 'asc' } : { col, dir: 'asc' }));
   }
-  if (q.trim()) {
-    activeChips.push({ key: 'q', label: `Search: "${q.trim()}"`, clear: () => setQ('') });
+
+  function handleSaveCols(cols) {
+    const next = cols.includes('id') ? cols : ['id', ...cols];
+    setVisibleCols(next);
+    try { localStorage.setItem(LS_COLS_KEY, JSON.stringify(next)); } catch {}
+  }
+
+  function handleApplyThresholds(d, r) {
+    setDiskThresh(d);
+    setRamThresh(r);
+    try {
+      localStorage.setItem(LS_DISK_KEY, String(d));
+      localStorage.setItem(LS_RAM_KEY, String(r));
+    } catch {}
+  }
+
+  function exportCsv() {
+    const csvEsc = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+    const lines = [visibleCols.map((c) => csvEsc(COLUMN_LABELS[c] || c)).join(',')];
+    for (const b of sortedBots) {
+      lines.push(visibleCols.map((c) => csvEsc(getCellValue(b, c))).join(','));
+    }
+    const blob = new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
+    downloadBlob(blob, `bot_fleet_check_${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}.csv`);
+  }
+
+  function formatCell(bot, col) {
+    const val = getCellValue(bot, col);
+    if (col === 'id') return <strong className="mono">{val}</strong>;
+    if (col === 'vda_version') {
+      if (bot.vda_status === 'match') return badge(val, 'b-ok');
+      if (bot.vda_status === 'differs') return badge(val, 'b-warn', `Wrong VDA — usual for ${bot.type}: ${bot.usual_vda || 'unknown'}`);
+      return badge(val || 'unknown', 'b-unk');
+    }
+    if (col === 'fw_differs') {
+      if (val === 'n/a') return badge('n/a', 'b-unk');
+      if (val === 'unreadable') return badge('unreadable', 'b-warn');
+      if (bot.fw_diff_count > 0) {
+        const tooltip = bot.fw_diffs.map((d) => `${d.component}: ${d.value} (usual ${d.usual})`).join(', ');
+        return (
+          <>
+            {badge(val, 'b-warn', tooltip)}{' '}
+            <span className="mono" style={{ fontSize: 11, color: 'var(--warn)' }} title={tooltip}>
+              {bot.fw_diff_components.join(', ')}
+            </span>
+          </>
+        );
+      }
+      return badge('all match', 'b-ok');
+    }
+    if (col === 'plc_status') {
+      const cls = val === 'yes' ? 'b-ok' : (val === 'no' || val === 'unknown' ? 'b-warn' : 'b-unk');
+      return badge(val, cls);
+    }
+    if (col === 'map_group') {
+      if (bot.is_dead) return badge(val || 'n/a', 'b-unk');
+      return badge(val || 'unknown', bot.map_unusual ? 'b-warn' : 'b-ok');
+    }
+    if (col === 'ram_use') {
+      if (val === null || val === undefined || val === '') return <span style={{ color: 'var(--soft)' }}>unknown</span>;
+      const n = Number(val);
+      return <span className="mono" style={n > ramThresh ? { color: 'var(--warn)', fontWeight: 700 } : undefined}>{n.toFixed(1)}%</span>;
+    }
+    if (col === 'disk_use') {
+      if (val === null || val === undefined || val === '') return <span style={{ color: 'var(--soft)' }}>unknown</span>;
+      const n = Number(val);
+      const style = n >= CRITICAL_DISK_PCT
+        ? { color: 'var(--crit)', fontWeight: 700 }
+        : (n > diskThresh ? { color: 'var(--warn)', fontWeight: 700 } : undefined);
+      return <span className="mono" style={style}>{n.toFixed(0)}%</span>;
+    }
+    if (col === 'forward_top_speed') {
+      if (val === null || val === undefined || val === '') return <span style={{ color: 'var(--soft)' }}>unknown</span>;
+      return <span className="mono">{Number(val)} m/s</span>;
+    }
+    if (val === null || val === undefined || val === '') return <span style={{ color: 'var(--soft)' }}>—</span>;
+    return <span className="mono">{String(val)}</span>;
+  }
+
+  let botsSub = <><span>HTM: {kpis.htm}</span><span>&middot;</span><span>VTM: {kpis.vtm}</span></>;
+  if (typeFilter === 'HTM' || typeFilter === 'VTM') {
+    botsSub = <><span>reachable {typeFilter}</span>{vdaFilter !== 'all' ? <><span>&middot;</span><span>VDA {vdaFilter}</span></> : null}</>;
+  } else if (vdaFilter !== 'all') {
+    botsSub = <><span>HTM: {kpis.htm}</span><span>&middot;</span><span>VTM: {kpis.vtm}</span><span>&middot;</span><span>VDA {vdaFilter}</span></>;
   }
 
   return (
-    <div className="dash-screen">
-      <header className="dash-top">
-        <div className="dash-title">
-          <h1>Fleet Health</h1>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+      {/* Snapshot bar + Shared Filters */}
+      <section className="v2-filter-bar">
+        <div className="v2-seg" role="group" aria-label="Bot type filter">
+          <button type="button" className={typeFilter === 'all' ? 'active' : ''} onClick={() => setTypeFilter('all')}>All ({typeCounts.total})</button>
+          <button type="button" className={typeFilter === 'HTM' ? 'active' : ''} onClick={() => setTypeFilter('HTM')}>HTM ({typeCounts.htm})</button>
+          <button type="button" className={typeFilter === 'VTM' ? 'active' : ''} onClick={() => setTypeFilter('VTM')}>VTM ({typeCounts.vtm})</button>
+        </div>
+
+        <select value={vdaFilter} onChange={(e) => setVdaFilter(e.target.value)} aria-label="Filter by VDA version">
+          <option value="all">All VDA ({vdaOptions.total})</option>
+          {vdaOptions.items.map(([ver, cnt]) => (
+            <option key={ver} value={ver}>{ver} ({cnt})</option>
+          ))}
+        </select>
+
+        <input
+          type="search"
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          placeholder="Search bot ID or IP..."
+          style={{ minWidth: 190 }}
+          aria-label="Search bots"
+        />
+
+        <label className="v2-chk">
+          <input type="checkbox" checked={onlyVda} onChange={(e) => setOnlyVda(e.target.checked)} />
+          Only VDA differs
+        </label>
+        <label className="v2-chk">
+          <input type="checkbox" checked={onlyFw} onChange={(e) => setOnlyFw(e.target.checked)} />
+          Only FW differs
+        </label>
+        <label className="v2-chk">
+          <input type="checkbox" checked={onlyAlerts} onChange={(e) => setOnlyAlerts(e.target.checked)} />
+          Only bots with alerts
+        </label>
+
+        {fwComp ? (
+          <span className="v2-badge b-warn">
+            FW: {fwComp}
+            <button
+              type="button"
+              onClick={() => setFwComp('')}
+              style={{ border: 0, background: 'none', color: 'inherit', fontWeight: 700, padding: '0 0 0 5px' }}
+              aria-label="Clear FW component filter"
+            >
+              ×
+            </button>
+          </span>
+        ) : null}
+
+        <div style={{ marginLeft: 'auto', display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}>
           {imports && onSelectImport ? (
             <select
-              className="dash-import-select"
               value={selectedImportId || ''}
               onChange={(e) => onSelectImport(e.target.value)}
-              aria-label="Choose import"
+              aria-label="Choose saved import"
+              style={{ maxWidth: 280 }}
             >
               {imports.map((i) => <option key={i.id} value={i.id}>#{i.id} · {i.fileName} · {fmtDate(i.createdAt)}</option>)}
             </select>
           ) : (
-            <span className="muted">{importInfo.fileName} · {fmtDate(importInfo.createdAt)}{importInfo.note ? ' · ' + importInfo.note : ''}</span>
+            <span className="muted">{importInfo.fileName} · {fmtDate(importInfo.createdAt)}</span>
           )}
+          {previousId ? <Link className="btn small" href={`/history?from=${previousId}&to=${importInfo.id}`}>Diff vs prev</Link> : null}
+          <button type="button" className="small" onClick={() => setSettingsOpen(true)}>Columns &amp; Thresholds</button>
+          {onExport ? <button type="button" className="small" onClick={onExport}>Download Excel</button> : null}
+        </div>
+      </section>
+
+      {/* 5-card KPI Band (scoped to type + VDA filter, no With alerts card) */}
+      <section className="v2-kpi-band" aria-label="Fleet summary KPIs">
+        <div className="v2-kpi">
+          <div className="v2-kpi-label">Bots</div>
+          <div className="v2-kpi-val" style={{ color: 'var(--ok)' }}>
+            {kpis.reachable} <span style={{ fontSize: 13, fontWeight: 500, color: 'var(--muted)' }}>/ {kpis.total}</span>
+          </div>
+          <div className="v2-kpi-sub">{botsSub}</div>
         </div>
 
-        <div className="dash-kpis" aria-label="Fleet summary">
-          <div className="kpi"><b>{c.total}</b><span>Total</span></div>
-          <div className="kpi ok"><b>{c.withData}</b><span>Live</span></div>
-          <button
-            type="button"
-            className={'kpi warn' + (filters.vda === 'No response' ? ' active' : '')}
-            onClick={() => toggleFacet('vda', 'No response')}
-            title="Click to filter bots with no response"
-          >
-            <b>{c.dead}</b><span>No response</span>
-          </button>
-          <button
-            type="button"
-            className={'kpi' + (c.offBaseline > 0 ? ' bad' : ' ok') + (filters.onlyOffBaseline ? ' active' : '')}
-            onClick={() => setFilters((p) => ({ ...p, onlyOffBaseline: !p.onlyOffBaseline }))}
-            title="Click to filter bots off Baseline 1.0"
-          >
-            <b>{c.offBaseline}</b><span>Off baseline</span>
-          </button>
-          {model.mismatches.length > 0 ? (
-            <button
-              type="button"
-              className={'btn small' + (showMismatches ? ' primary' : '')}
-              onClick={() => setShowMismatches((s) => !s)}
-            >
-              {showMismatches ? 'Hide mismatches' : `Mismatches (${model.mismatches.length})`}
-            </button>
-          ) : null}
+        <div className="v2-kpi">
+          <div className="v2-kpi-label">Dead</div>
+          <div className="v2-kpi-val" style={{ color: kpis.dead ? 'var(--crit)' : 'var(--ok)' }}>{kpis.dead}</div>
+          <div className="v2-kpi-sub">SSH failed</div>
         </div>
 
-        <div className="actions">
-          {previousId ? <Link className="btn small" href={'/history?from=' + previousId + '&to=' + importInfo.id}>Diff vs prev</Link> : null}
-          <button type="button" className="small" onClick={onExport}>Download Excel</button>
+        <button
+          type="button"
+          className={`v2-kpi clickable${onlyFw ? ' active-filter' : ''}`}
+          onClick={() => setOnlyFw((v) => !v)}
+          title="Click to filter bots with wrong/unreadable FW"
+        >
+          <div className="v2-kpi-label">FW differs</div>
+          <div className="v2-kpi-val" style={{ color: kpis.fw_differs ? 'var(--warn)' : 'var(--ok)' }}>{kpis.fw_differs}</div>
+          <div className="v2-kpi-sub"><span>wrong: {kpis.fw_wrong}</span><span>&middot;</span><span>unread: {kpis.fw_unreadable}</span></div>
+        </button>
+
+        <div className="v2-kpi">
+          <div className="v2-kpi-label">Map not the usual</div>
+          <div className="v2-kpi-val" style={{ color: kpis.map_unusual ? 'var(--warn)' : 'var(--ok)' }}>{kpis.map_unusual}</div>
+          <div className="v2-kpi-sub">per-type md5 check</div>
         </div>
-      </header>
 
-      {c.unknown ? <Msg kind="err">{c.unknown} bots have an unknown type (api_version is not HTM or VTM).</Msg> : null}
+        <div className="v2-kpi">
+          <div className="v2-kpi-label">PLC configured</div>
+          <div className="v2-kpi-val" style={{ color: 'var(--ok)' }}>{kpis.plc_yes}</div>
+          <div className="v2-kpi-sub">
+            {badge(`no: ${kpis.plc_no}`, kpis.plc_no ? 'b-warn' : 'b-ok')}{' '}
+            {badge(`other: ${kpis.plc_other}`, 'b-unk')}
+          </div>
+        </div>
+      </section>
 
-      <div className="dash-split">
-        <aside className="dash-bars" aria-label="Faceted fleet graphs">
-          {FACETS.map((f) => (
-            <div key={f.key} className="card bar-card">
-              <Bars
-                title={f.title}
-                rows={facetRows[f.key]}
-                selected={filters[f.key]}
-                onSelect={(val) => toggleFacet(f.key, val)}
-                compact
-              />
+      {/* Main Dashboard Grid */}
+      <section className="v2-dash-grid">
+        {/* Left: All bots | FW & VDA | Map | Alerts */}
+        <div className="v2-card">
+          <div className="v2-card-head">
+            <div className="v2-subtabs">
+              <button type="button" className={`v2-subtab${activeTab === 'all' ? ' active' : ''}`} onClick={() => setActiveTab('all')}>
+                All bots {badge(String(sortedBots.length), 'b-neu')}
+              </button>
+              <button type="button" className={`v2-subtab${activeTab === 'fw-vda' ? ' active' : ''}`} onClick={() => setActiveTab('fw-vda')}>
+                FW &amp; VDA {badge(fwVdaIssuesCount ? `${fwVdaIssuesCount} issue${fwVdaIssuesCount === 1 ? '' : 's'}` : 'all OK', fwVdaIssuesCount ? 'b-warn' : 'b-ok')}
+              </button>
+              <button type="button" className={`v2-subtab${activeTab === 'map' ? ' active' : ''}`} onClick={() => setActiveTab('map')}>
+                Map
+              </button>
+              <button type="button" className={`v2-subtab${activeTab === 'alerts' ? ' active' : ''}`} onClick={() => setActiveTab('alerts')}>
+                Alerts {badge(String(alertBots.length), 'b-neu')}
+              </button>
             </div>
-          ))}
-        </aside>
 
-        <section className="dash-main" aria-label="Bot list">
-          <div className="dash-toolbar">
-            <div className="dash-search-row">
-              <input
-                type="search"
-                value={q}
-                onChange={(e) => setQ(e.target.value)}
-                placeholder="Search ID, IP, model, VDA, map group…"
-                aria-label="Search bots"
-              />
-              <span className="dash-count" aria-live="polite">
-                <b>{visibleBots.length}</b> {visibleBots.length === 1 ? 'bot' : 'bots'} shown of <b>{model.bots.length}</b>
-              </span>
-              {activeChips.length > 0 ? (
-                <button type="button" className="small" onClick={clearAll}>Clear filters</button>
-              ) : null}
-            </div>
-            {activeChips.length > 0 ? (
-              <div className="chips" aria-label="Active filters">
-                {activeChips.map((ch) => (
-                  <button key={ch.key} type="button" className="chip active-chip" onClick={ch.clear} title="Remove filter">
-                    <span>{ch.label}</span>
-                    <span aria-hidden="true">×</span>
-                  </button>
-                ))}
+            {activeTab === 'all' ? (
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}>
+                <button type="button" className="small" onClick={() => { if (tableWrapRef.current) tableWrapRef.current.scrollLeft = 0; }}>Start</button>
+                <button type="button" className="small" onClick={() => { if (tableWrapRef.current) tableWrapRef.current.scrollLeft -= 320; }}>&larr; Left</button>
+                <button type="button" className="small" onClick={() => { if (tableWrapRef.current) tableWrapRef.current.scrollLeft += 320; }}>Right &rarr;</button>
+                <button type="button" className="small" onClick={exportCsv}>Export CSV</button>
               </div>
             ) : null}
           </div>
 
-          {showMismatches && model.mismatches.length > 0 ? (
-            <div className="mismatch-drawer">
-              <div className="mismatch-head">
-                <b>App versions differing from baseline (HTM {nHtm} apps · VTM {nVtm} apps)</b>
-                <button type="button" className="small" onClick={() => setShowMismatches(false)}>Close</button>
+          {/* Tab: All bots */}
+          {activeTab === 'all' ? (
+            <div>
+              <div
+                ref={topScrollRef}
+                className="v2-top-scroll"
+                onScroll={() => {
+                  if (syncingRef.current) return;
+                  syncingRef.current = true;
+                  if (tableWrapRef.current && topScrollRef.current) {
+                    tableWrapRef.current.scrollLeft = topScrollRef.current.scrollLeft;
+                  }
+                  syncingRef.current = false;
+                }}
+              >
+                <div className="v2-top-scroll-inner" />
               </div>
-              <div className="tablewrap mismatch-wrap">
-                <table>
-                  <thead><tr>{['Bot', 'Type', 'IP', 'App', 'Baseline', 'Running'].map((l) => <th key={l}>{l}</th>)}</tr></thead>
+              <div
+                ref={tableWrapRef}
+                className="v2-table-wrap"
+                onScroll={() => {
+                  if (syncingRef.current) return;
+                  syncingRef.current = true;
+                  if (topScrollRef.current && tableWrapRef.current) {
+                    topScrollRef.current.scrollLeft = tableWrapRef.current.scrollLeft;
+                  }
+                  syncingRef.current = false;
+                }}
+                onWheel={(e) => {
+                  if (e.shiftKey && Math.abs(e.deltaY) > 0 && tableWrapRef.current) {
+                    e.preventDefault();
+                    tableWrapRef.current.scrollLeft += e.deltaY;
+                  }
+                }}
+                onMouseDown={(e) => {
+                  if (e.button !== 0 || e.target.closest('th') || !tableWrapRef.current) return;
+                  dragRef.current = { startX: e.clientX, startScroll: tableWrapRef.current.scrollLeft, moved: false };
+                }}
+                onMouseMove={(e) => {
+                  if (!dragRef.current || !tableWrapRef.current) return;
+                  const dx = e.clientX - dragRef.current.startX;
+                  if (Math.abs(dx) > 5) {
+                    dragRef.current.moved = true;
+                    tableWrapRef.current.classList.add('dragging');
+                    tableWrapRef.current.scrollLeft = dragRef.current.startScroll - dx;
+                  }
+                }}
+                onMouseUp={() => {
+                  if (tableWrapRef.current) tableWrapRef.current.classList.remove('dragging');
+                  setTimeout(() => { dragRef.current = null; }, 0);
+                }}
+              >
+                <table ref={tableRef}>
+                  <thead>
+                    <tr>
+                      {visibleCols.map((col, idx) => {
+                        const label = COLUMN_LABELS[col] || col;
+                        const ind = sort.col === col ? (sort.dir === 'asc' ? ' ▲' : ' ▼') : '';
+                        return (
+                          <th
+                            key={col}
+                            className={idx === 0 ? 'sticky-col' : undefined}
+                            onClick={() => toggleSort(col)}
+                            title={col}
+                          >
+                            {label}{ind}
+                          </th>
+                        );
+                      })}
+                    </tr>
+                  </thead>
                   <tbody>
-                    {model.mismatches.map((m) => (
-                      <tr key={m.type + m.id + m.app}>
-                        <td className="bold"><Link href={'/bots/' + encodeURIComponent(m.id)}>{m.id}</Link></td>
-                        <td>{m.type}</td><td>{m.ip}</td><td>{m.app}</td>
-                        <td className="mono">{m.expected}</td><td className="bad mono">{m.found}</td>
+                    {sortedBots.length === 0 ? (
+                      <tr><td colSpan={visibleCols.length} className="empty">No matching bots.</td></tr>
+                    ) : sortedBots.map((bot) => (
+                      <tr
+                        key={bot.id}
+                        onClick={() => {
+                          if (!(dragRef.current && dragRef.current.moved)) setSelectedBotId(bot.id);
+                        }}
+                      >
+                        {visibleCols.map((col, idx) => (
+                          <td key={col} className={idx === 0 ? 'sticky-col' : 'trunc'}>
+                            {formatCell(bot, col)}
+                          </td>
+                        ))}
                       </tr>
                     ))}
                   </tbody>
@@ -280,9 +527,322 @@ export default function DashboardView({
             </div>
           ) : null}
 
-          <BotTable bots={visibleBots} vdaMode={model.vdaMode} />
-        </section>
-      </div>
+          {/* Tab: FW & VDA */}
+          {activeTab === 'fw-vda' ? (
+            <div style={{ padding: 12, display: 'flex', flexDirection: 'column', gap: 14 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+                <div className="muted">Per-type VDA &amp; FW baseline check (reachable bots). Click any bot chip to inspect full details.</div>
+                <label className="v2-chk">
+                  <input type="checkbox" checked={showAllFwComps} onChange={(e) => setShowAllFwComps(e.target.checked)} />
+                  Show matching FW components too
+                </label>
+              </div>
+
+              {activeTypes.map((typ) => {
+                const rep = fleet.fw_vda_report[typ];
+                const v = rep.vda;
+                const f = rep.fw;
+                const compsToShow = showAllFwComps ? f.components : f.components.filter((c) => c.has_diff);
+                return (
+                  <div key={typ} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                    <div className="kv-box">
+                      <div className="kv-head" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
+                        <span>{typ} — VDA check (usual: {v.usual || 'none'})</span>
+                        <span>{badge(`right: ${v.match_count}`, 'b-ok')} {badge(`wrong: ${v.wrong_count}`, v.wrong_count ? 'b-warn' : 'b-ok')}</span>
+                      </div>
+                      <div style={{ overflowX: 'auto' }}>
+                        <table>
+                          <thead><tr><th>Check</th><th>VDA Version</th><th>Bots</th><th>Bot IDs</th></tr></thead>
+                          <tbody>
+                            {v.versions.length === 0 ? (
+                              <tr><td colSpan={4} className="empty">No reachable {typ} bots.</td></tr>
+                            ) : v.versions.map((item) => (
+                              <tr key={item.version}>
+                                <td>{item.is_usual ? badge('Right (usual)', 'b-ok') : badge('Wrong (differs)', 'b-warn')}</td>
+                                <td className="mono"><strong>{item.version}</strong></td>
+                                <td className="mono"><strong>{item.count}</strong></td>
+                                <td className="cell-wrap">
+                                  {item.is_usual
+                                    ? <span className="muted">All {item.count} matching {typ} bots</span>
+                                    : (
+                                      <div className="chip-list">
+                                        {item.bots.map((b) => (
+                                          <button key={b.id} type="button" className="bot-chip" onClick={() => setSelectedBotId(b.id)}>
+                                            {b.id} ({b.ip})
+                                          </button>
+                                        ))}
+                                      </div>
+                                    )}
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+
+                    <div className="kv-box">
+                      <div className="kv-head" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
+                        <span>{typ} — Firmware versions ({f.components.length} components)</span>
+                        <span>
+                          {badge(`all match: ${f.match_count}`, 'b-ok')}{' '}
+                          {badge(`differs: ${f.differs_count}`, f.differs_count ? 'b-warn' : 'b-ok')}{' '}
+                          {f.unreadable_count ? badge(`unreadable: ${f.unreadable_count}`, 'b-warn') : null}
+                        </span>
+                      </div>
+
+                      {(f.differs_bots.length > 0 || f.unreadable_bots.length > 0) ? (
+                        <div style={{ padding: 10, borderBottom: '1px solid var(--line)', display: 'flex', flexDirection: 'column', gap: 8 }}>
+                          {f.differs_bots.length > 0 ? (
+                            <div>
+                              <div style={{ fontSize: 12, fontWeight: 700, marginBottom: 5, color: 'var(--warn)' }}>
+                                Bots with wrong FW ({f.differs_bots.length}):
+                              </div>
+                              <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+                                {f.differs_bots.map((b) => (
+                                  <div key={b.id} style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6, fontSize: 12 }}>
+                                    <button type="button" className="bot-chip" onClick={() => setSelectedBotId(b.id)}>
+                                      Bot {b.id} ({b.ip})
+                                    </button>
+                                    <span className="chip-list">
+                                      {b.fw_diffs.map((df) => (
+                                        <span key={df.component} className="v2-badge b-warn">
+                                          {df.component}: {df.value} (usual: {df.usual})
+                                        </span>
+                                      ))}
+                                    </span>
+                                  </div>
+                                ))}
+                              </div>
+                            </div>
+                          ) : null}
+
+                          {f.unreadable_bots.length > 0 ? (
+                            <div style={{ fontSize: 12 }}>
+                              <strong style={{ color: 'var(--warn)' }}>FW unreadable ({f.unreadable_bots.length}):</strong>{' '}
+                              {f.unreadable_bots.map((b) => (
+                                <button key={b.id} type="button" className="bot-chip" onClick={() => setSelectedBotId(b.id)}>
+                                  Bot {b.id} ({b.ip})
+                                </button>
+                              ))}
+                            </div>
+                          ) : null}
+                        </div>
+                      ) : null}
+
+                      <div style={{ overflowX: 'auto' }}>
+                        <table>
+                          <thead><tr><th>FW Component</th><th>Check</th><th>Right (Usual) Version</th><th>Wrong / Differing Versions &amp; Bots</th></tr></thead>
+                          <tbody>
+                            {compsToShow.length === 0 ? (
+                              <tr>
+                                <td colSpan={4} className="empty" style={{ color: 'var(--ok)', fontWeight: 600 }}>
+                                  {f.components.length === 0
+                                    ? `No fw.PTS.basic_info.versions.* columns present in this import for ${typ}.`
+                                    : `All ${f.components.length} FW components match across all ${f.readable_count} readable ${typ} bots. Toggle "Show matching FW components too" above to view expected versions.`}
+                                </td>
+                              </tr>
+                            ) : compsToShow.map((c) => {
+                              const wrongVariants = c.variants.filter((vr) => !vr.is_usual);
+                              return (
+                                <tr key={c.component}>
+                                  <td className="mono"><strong>{c.component}</strong></td>
+                                  <td>{c.has_diff ? badge(`${c.wrong_count} wrong`, 'b-warn') : badge('all match', 'b-ok')}</td>
+                                  <td className="mono">{badge(c.usual, 'b-ok')} <span className="muted">({c.usual_count})</span></td>
+                                  <td className="cell-wrap">
+                                    {wrongVariants.length === 0 ? <span className="muted">None</span> : wrongVariants.map((vr) => (
+                                      <div key={vr.value} style={{ marginBottom: 4 }}>
+                                        {badge(`${vr.value} (${vr.count})`, 'b-warn')}{' '}
+                                        <span>
+                                          {vr.bots.map((b) => (
+                                            <button key={b.id} type="button" className="bot-chip" onClick={() => setSelectedBotId(b.id)} style={{ marginRight: 4 }}>
+                                              {b.id}
+                                            </button>
+                                          ))}
+                                        </span>
+                                      </div>
+                                    ))}
+                                  </td>
+                                </tr>
+                              );
+                            })}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          ) : null}
+
+          {/* Tab: Map */}
+          {activeTab === 'map' ? (
+            <div style={{ padding: 12, display: 'flex', flexDirection: 'column', gap: 14 }}>
+              {activeTypes.map((typ) => {
+                const mt = fleet.map_tables[typ];
+                return (
+                  <div key={typ} className="kv-box">
+                    <div className="kv-head">{typ} maps (usual md5: {mt.usual_md5 || 'none'})</div>
+                    <div style={{ overflowX: 'auto' }}>
+                      <table>
+                        <thead><tr><th>Group</th><th>map_md5</th><th>Bots</th><th>Size</th><th>Modified range</th><th>Bot IDs</th></tr></thead>
+                        <tbody>
+                          {mt.distinct_maps.length === 0 ? (
+                            <tr><td colSpan={6} className="empty">No reachable {typ} bots.</td></tr>
+                          ) : mt.distinct_maps.map((m) => (
+                            <tr key={`${m.map_md5}-${m.map_group}`}>
+                              <td>{badge(m.map_group, m.is_usual ? 'b-ok' : 'b-warn')}</td>
+                              <td className="mono">{m.map_md5} {m.is_usual ? badge('usual', 'b-ok') : null}</td>
+                              <td className="mono"><strong>{m.count}</strong></td>
+                              <td className="mono">{m.size_bytes !== null ? `${m.size_bytes.toLocaleString()} B` : 'unknown'}</td>
+                              <td className="mono">{m.modified_range}</td>
+                              <td className="cell-wrap">
+                                <div className="chip-list">
+                                  {m.bots.map((b) => (
+                                    <button key={b.id} type="button" className="bot-chip" onClick={() => setSelectedBotId(b.id)}>{b.id}</button>
+                                  ))}
+                                </div>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                    <div style={{ padding: '0 10px 10px' }}>
+                      {mt.non_ok_bots.length > 0 ? (
+                        <div style={{ marginTop: 8, fontSize: 12 }}>
+                          <strong>Map status not ok ({mt.non_ok_bots.length}):</strong>{' '}
+                          {mt.non_ok_bots.map((b) => (
+                            <button key={b.id} type="button" className="bot-chip" onClick={() => setSelectedBotId(b.id)} style={{ marginRight: 4 }}>
+                              {b.id} ({b.map_status})
+                            </button>
+                          ))}
+                        </div>
+                      ) : null}
+                      {mt.dead_bots.length > 0 ? (
+                        <div style={{ marginTop: 6, fontSize: 12 }}>
+                          <strong>Dead bots ({mt.dead_bots.length}):</strong>{' '}
+                          {mt.dead_bots.map((b) => (
+                            <button key={b.id} type="button" className="bot-chip" onClick={() => setSelectedBotId(b.id)} style={{ marginRight: 4 }}>
+                              {b.id}
+                            </button>
+                          ))}
+                        </div>
+                      ) : null}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          ) : null}
+
+          {/* Tab: Alerts (NO Status column) */}
+          {activeTab === 'alerts' ? (
+            <div className="v2-table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th className="sticky-col">Bot</th>
+                    <th>Type</th>
+                    <th>IP</th>
+                    <th>Severity</th>
+                    <th>Reasons</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {alertBots.length === 0 ? (
+                    <tr><td colSpan={5} className="empty">No matching alerts.</td></tr>
+                  ) : alertBots.map((b) => (
+                    <tr key={b.id} onClick={() => setSelectedBotId(b.id)}>
+                      <td className="sticky-col mono"><strong>{b.id}</strong></td>
+                      <td>{b.type}</td>
+                      <td className="mono">{b.ip}</td>
+                      <td>{b.has_critical ? badge('critical', 'b-crit') : badge('warning', 'b-warn')}</td>
+                      <td className="cell-wrap">
+                        <div className="chip-list">
+                          {b.alerts.map((a, i) => (
+                            <span key={i} className={`v2-badge ${a.severity === 'critical' ? 'b-crit' : 'b-warn'}`}>{a.text}</span>
+                          ))}
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : null}
+        </div>
+
+        {/* Right Column: VDA versions + FW wrong components */}
+        <div className="v2-right-col">
+          <aside className="v2-card">
+            <div className="v2-card-head">
+              <div className="v2-card-title">VDA versions</div>
+              {badge(typeFilter === 'all' ? 'All reachable' : `${typeFilter} reachable`, 'b-neu')}
+            </div>
+            <div className="v2-chart-body">
+              {vdaBars.length === 0 ? (
+                <div className="muted">No reachable bots in filter.</div>
+              ) : vdaBars.map((bar) => (
+                <button
+                  key={bar.version}
+                  type="button"
+                  className={`v2-bar-row clickable${vdaFilter === bar.version ? ' selected' : ''}`}
+                  onClick={() => setVdaFilter((prev) => (prev === bar.version ? 'all' : bar.version))}
+                  title={`Click to filter by ${bar.version}`}
+                >
+                  <div className="v2-bar-label mono">{bar.version}</div>
+                  <div className="v2-bar-track"><div className={`v2-bar-fill ${bar.isWrong ? 'f-warn' : 'f-ok'}`} style={{ width: `${bar.pct}%` }} /></div>
+                  <div className="v2-bar-val">{bar.count}</div>
+                </button>
+              ))}
+            </div>
+          </aside>
+
+          <aside className="v2-card">
+            <div className="v2-card-head">
+              <div className="v2-card-title">FW wrong components</div>
+              {badge(typeFilter === 'all' ? 'All reachable' : `${typeFilter} reachable`, 'b-neu')}
+            </div>
+            <div className="v2-chart-body">
+              {fwBars.length === 0 ? (
+                <div style={{ fontSize: 12, color: 'var(--ok)', fontWeight: 600 }}>All readable FW components match usual.</div>
+              ) : fwBars.map((bar) => (
+                <button
+                  key={bar.component}
+                  type="button"
+                  className={`v2-bar-row clickable${fwComp === bar.component ? ' selected' : ''}`}
+                  onClick={() => setFwComp((prev) => (prev === bar.component ? '' : bar.component))}
+                  title={`Click to filter bots where ${bar.component} differs`}
+                >
+                  <div className="v2-bar-label mono">{bar.component}</div>
+                  <div className="v2-bar-track"><div className="v2-bar-fill f-warn" style={{ width: `${bar.pct}%` }} /></div>
+                  <div className="v2-bar-val">{bar.count}</div>
+                </button>
+              ))}
+            </div>
+          </aside>
+        </div>
+      </section>
+
+      <BotDetailDrawer
+        bot={selectedBot}
+        baselines={fleet.baselines}
+        onClose={() => setSelectedBotId(null)}
+      />
+
+      <TableSettingsDrawer
+        open={settingsOpen}
+        onClose={() => setSettingsOpen(false)}
+        diskThresh={diskThresh}
+        ramThresh={ramThresh}
+        onApplyThresholds={handleApplyThresholds}
+        catalog={fleet.columns_catalog}
+        visibleCols={visibleCols}
+        defaultCols={DEFAULT_VISIBLE_COLUMNS}
+        onChangeVisibleCols={handleSaveCols}
+      />
     </div>
   );
 }

@@ -5,7 +5,7 @@ import { useParams } from 'next/navigation';
 import { Msg, EmptyState } from '@/components/ui';
 import { diffBot } from '@/lib/diff';
 import { typeOf } from '@/lib/analysis';
-import { appCol } from '@/lib/constants';
+import { FW_VERSIONS_PREFIX, appCol } from '@/lib/constants';
 import { useApi, fmtDate } from '@/lib/useApi';
 
 export default function BotPage() {
@@ -31,41 +31,72 @@ export default function BotPage() {
   const latest = items[0].record;
   const type = typeOf(latest);
   const bl = (settings.data.baselines[type.toLowerCase()]) || {};
-  const dead = latest.bot_status === 'dead_bot';
+  const dead = latest.bot_status === 'dead_bot' || latest.vda_version === 'dead_bot';
+  const fwKeys = Object.keys(latest).filter((k) => k.startsWith(FW_VERSIONS_PREFIX)).sort();
   const apps = Object.keys(bl);
 
   return (
     <>
       <header>
         <h1>Bot {botId}</h1>
-        <p className="muted">{type} · {latest.ip || 'no ip'} · {latest.bot_status || 'no status'} · {dead ? 'no data in the latest import' : 'VDA ' + (latest.vda_version || '—')} · in {items.length} import(s)</p>
+        <p className="muted">{type} · {latest.ip || 'no ip'} · {dead ? 'dead_bot (SSH failed)' : 'VDA ' + (latest.vda_version || '—')} · in {items.length} import(s)</p>
       </header>
 
       <section className="sec">
         <h2>Timeline</h2>
         <div className="tl">
-          {items.map((it, idx) => (
-            <div key={it.import.id} className={'item' + (it.changes.length ? ' chg' : '')}>
-              <b>#{it.import.id}</b> <span className="muted">{it.import.fileName} · {fmtDate(it.import.createdAt)}</span>
-              <div className="chips" style={{ marginTop: 6 }}>
-                <span className="chip">{it.record.bot_status || 'no status'}</span>
-                {idx === items.length - 1 ? <span className="chip">first seen</span> : null}
-                {it.changes.length === 0 && idx !== items.length - 1 ? <span className="chip good">no change</span> : null}
-              </div>
-              {it.changes.length ? (
-                <div className="tablewrap" style={{ marginTop: 8 }}>
-                  <table>
-                    <thead><tr>{['Field', 'Before', 'Now'].map((l) => <th key={l}>{l}</th>)}</tr></thead>
-                    <tbody>{it.changes.map((c) => <tr key={c.key}><td className="bold">{c.label}</td><td className="mono">{c.from}</td><td className="warn mono">{c.to}</td></tr>)}</tbody>
-                  </table>
+          {items.map((it, idx) => {
+            const isDead = it.record.bot_status === 'dead_bot' || it.record.vda_version === 'dead_bot';
+            return (
+              <div key={it.import.id} className={'item' + (it.changes.length ? ' chg' : '')}>
+                <b>#{it.import.id}</b> <span className="muted">{it.import.fileName} · {fmtDate(it.import.createdAt)}</span>
+                <div className="chips" style={{ marginTop: 6 }}>
+                  <span className="chip">{isDead ? 'dead_bot' : `VDA ${it.record.vda_version || '—'}`}</span>
+                  {idx === items.length - 1 ? <span className="chip">first seen</span> : null}
+                  {it.changes.length === 0 && idx !== items.length - 1 ? <span className="chip good">no change</span> : null}
                 </div>
-              ) : null}
-            </div>
-          ))}
+                {it.changes.length ? (
+                  <div className="tablewrap" style={{ marginTop: 8 }}>
+                    <table>
+                      <thead><tr>{['Field', 'Before', 'Now'].map((l) => <th key={l}>{l}</th>)}</tr></thead>
+                      <tbody>{it.changes.map((c) => <tr key={c.key}><td className="bold">{c.label}</td><td className="mono">{c.from}</td><td className="warn mono">{c.to}</td></tr>)}</tbody>
+                    </table>
+                  </div>
+                ) : null}
+              </div>
+            );
+          })}
         </div>
       </section>
 
-      {!dead ? (
+      {!dead && fwKeys.length > 0 ? (
+        <section className="sec">
+          <h2>Latest FW versions</h2>
+          <div className="tablewrap">
+            <table>
+              <thead><tr>{['FW component', 'Running', 'Baseline (if listed)', ''].map((l) => <th key={l}>{l}</th>)}</tr></thead>
+              <tbody>
+                {fwKeys.map((k) => {
+                  const comp = k.slice(FW_VERSIONS_PREFIX.length);
+                  const v = latest[k] || '(missing)';
+                  const bEntry = bl[comp] || bl[comp.replace(/_9$/, '')];
+                  const ok = bEntry ? v === bEntry.v : null;
+                  return (
+                    <tr key={k}>
+                      <td className="bold mono">{comp}</td>
+                      <td className={'mono ' + (ok === false ? 'bad' : '')}>{v}</td>
+                      <td className="mono">{bEntry ? bEntry.v : '—'}</td>
+                      <td className={ok === true ? 'ok' : (ok === false ? 'bad' : 'muted')}>
+                        {ok === true ? 'match' : (ok === false ? 'differs' : '—')}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      ) : (!dead ? (
         <section className="sec">
           <h2>Latest app versions</h2>
           <div className="tablewrap">
@@ -81,7 +112,7 @@ export default function BotPage() {
             </table>
           </div>
         </section>
-      ) : null}
+      ) : null)}
     </>
   );
 }

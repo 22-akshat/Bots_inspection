@@ -54,8 +54,8 @@ export default function DiffView({ diff }) {
       </section>
 
       <section className="sec">
-        <h2>Status changes</h2>
-        {transitions.length === 0 ? <p className="muted">No bot changed status.</p> : (
+        <h2>Reachability changes (reachable / dead_bot)</h2>
+        {transitions.length === 0 ? <p className="muted">No bot changed reachability.</p> : (
           <div className="grid2">
             {transitions.map((t) => (
               <div key={t.label} className="card">
@@ -72,10 +72,10 @@ export default function DiffView({ diff }) {
           <h2>New bots ({added.length})</h2>
           <div className="tablewrap">
             <table>
-              <thead><tr>{['Bot', 'Type', 'IP', 'Status'].map((l) => <th key={l}>{l}</th>)}</tr></thead>
+              <thead><tr>{['Bot', 'Type', 'IP'].map((l) => <th key={l}>{l}</th>)}</tr></thead>
               <tbody>
                 {added.map((b) => (
-                  <tr key={b.id}><td className="bold"><Link href={'/bots/' + encodeURIComponent(b.id)}>{b.id}</Link></td><td>{b.type}</td><td>{b.ip}</td><td>{b.status}</td></tr>
+                  <tr key={b.id}><td className="bold"><Link href={'/bots/' + encodeURIComponent(b.id)}>{b.id}</Link></td><td>{b.type}</td><td>{b.ip}</td></tr>
                 ))}
               </tbody>
             </table>

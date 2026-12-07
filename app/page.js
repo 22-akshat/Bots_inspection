@@ -58,16 +58,15 @@ export default function Dashboard() {
   return (
     <>
       <Msg kind="err">{err}</Msg>
-      {snap.loading || !model ? <p className="muted">Loading…</p> : (
+      {snap.loading || !snap.data ? <p className="muted">Loading…</p> : (
         <DashboardView
-          model={model}
-          baselines={settings.data.baselines}
+          records={snap.data.records}
           importInfo={snap.data.import}
           imports={list}
           selectedImportId={cur}
           onSelectImport={setSel}
           previousId={previous ? previous.id : null}
-          onExport={onExport}
+          onExport={model ? onExport : null}
         />
       )}
     </>
