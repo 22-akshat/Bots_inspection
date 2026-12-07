@@ -234,7 +234,7 @@ button.kpi.active{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent)}
 .col-name{min-width:0;overflow-wrap:anywhere}
 .col-actions{flex-shrink:0}
 
-/* Flask v2 Dashboard layout & components */
+/* Dashboard v2 layout & components */
 .v2-topbar{position:sticky;top:0;z-index:20;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;padding:10px 16px;background:var(--panel);border:1px solid var(--line);border-radius:10px;box-shadow:var(--shadow)}
 .v2-brand{display:flex;align-items:center;gap:10px;text-decoration:none;color:var(--fg)}
 .v2-brand-title{font-weight:700;font-size:15px;letter-spacing:-0.01em}
