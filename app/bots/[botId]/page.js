@@ -83,7 +83,10 @@ export default function BotPage() {
                   const ok = bEntry ? v === bEntry.v : null;
                   return (
                     <tr key={k}>
-                      <td className="bold mono">{comp}</td>
+                      <td className="mono">
+                        <div className="bold">{comp}</div>
+                        <div className="muted" style={{ fontSize: 10.5 }}>{k}</div>
+                      </td>
                       <td className={'mono ' + (ok === false ? 'bad' : '')}>{v}</td>
                       <td className="mono">{bEntry ? bEntry.v : '—'}</td>
                       <td className={ok === true ? 'ok' : (ok === false ? 'bad' : 'muted')}>

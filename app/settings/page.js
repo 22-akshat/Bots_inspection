@@ -7,7 +7,7 @@ import {
   diffBaselineSnapshots,
   proposeBaselineFromFleet,
 } from '@/lib/baselines';
-import { HTM_SPEED_COL, VTM_SPEED_COL, wantedSet } from '@/lib/constants';
+import { FW_VERSIONS_PREFIX, HTM_SPEED_COL, VTM_SPEED_COL, wantedSet } from '@/lib/constants';
 import { downloadBlob } from '@/lib/download';
 import { readColumnNames } from '@/lib/parse';
 import { fmtDate, sendJson, useApi } from '@/lib/useApi';
@@ -186,7 +186,7 @@ export default function Settings() {
     if (!activeCfg) return [];
     const q = fwSearch.trim().toLowerCase();
     return Object.entries(activeCfg.fwVersions || {})
-      .filter(([comp]) => !q || comp.toLowerCase().includes(q))
+      .filter(([comp]) => !q || comp.toLowerCase().includes(q) || (FW_VERSIONS_PREFIX + comp).toLowerCase().includes(q))
       .sort((a, b) => a[0].localeCompare(b[0]));
   }, [activeCfg, fwSearch]);
 
@@ -365,7 +365,10 @@ export default function Settings() {
           <div className="kv-box">
             <div className="kv-head">{editTab} — Version, Speed, Time, PLC, Map &amp; Thresholds</div>
             <div className="kv-grid">
-              <div className="kv-k">VDA version</div>
+              <div className="kv-k">
+                <div>VDA version</div>
+                <div className="mono muted" style={{ fontSize: 10.5, fontWeight: 400 }}>vda_version</div>
+              </div>
               <div className="kv-v" style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}>
                 <input
                   type="text"
@@ -377,7 +380,10 @@ export default function Settings() {
                 {typSup?.vda?.total ? <span className="v2-badge b-neu">{typSup.vda.count}/{typSup.vda.total} bots</span> : null}
               </div>
 
-              <div className="kv-k" title={primarySpeedCol}>BOOTS forward speed (m/s)</div>
+              <div className="kv-k" title={primarySpeedCol}>
+                <div>BOOTS forward speed (m/s)</div>
+                <div className="mono muted" style={{ fontSize: 10, fontWeight: 400, wordBreak: 'break-all' }}>{primarySpeedCol}</div>
+              </div>
               <div className="kv-v" style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}>
                 <input
                   type="text"
@@ -400,7 +406,10 @@ export default function Settings() {
                 {typSup?.speed?.total ? <span className="v2-badge b-neu">{typSup.speed.count}/{typSup.speed.total} bots</span> : null}
               </div>
 
-              <div className="kv-k">Time tolerance (seconds)</div>
+              <div className="kv-k">
+                <div>Time tolerance (seconds)</div>
+                <div className="mono muted" style={{ fontSize: 10.5, fontWeight: 400 }}>bot_time_utc · collected_at · ntp_synced</div>
+              </div>
               <div className="kv-v" style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
                 <input
                   type="number"
@@ -420,7 +429,10 @@ export default function Settings() {
                 {typSup ? <span className="v2-badge b-neu">NTP yes: {typSup.ntpYes.count}/{typSup.ntpYes.total}</span> : null}
               </div>
 
-              <div className="kv-k">PLC expected master IP</div>
+              <div className="kv-k">
+                <div>PLC expected master IP</div>
+                <div className="mono muted" style={{ fontSize: 10.5, fontWeight: 400 }}>plc_ab_master_ip</div>
+              </div>
               <div className="kv-v" style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}>
                 <input
                   type="text"
@@ -432,7 +444,10 @@ export default function Settings() {
                 {typSup?.plc?.total ? <span className="v2-badge b-neu">{typSup.plc.count}/{typSup.plc.total} bots</span> : null}
               </div>
 
-              <div className="kv-k">Map expected MD5 (optional)</div>
+              <div className="kv-k">
+                <div>Map expected MD5 (optional)</div>
+                <div className="mono muted" style={{ fontSize: 10.5, fontWeight: 400 }}>map_md5</div>
+              </div>
               <div className="kv-v" style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}>
                 <input
                   type="text"
@@ -444,7 +459,10 @@ export default function Settings() {
                 {typSup?.mapMd5?.total ? <span className="v2-badge b-neu">{typSup.mapMd5.count}/{typSup.mapMd5.total} ok</span> : null}
               </div>
 
-              <div className="kv-k">Map expected group (optional)</div>
+              <div className="kv-k">
+                <div>Map expected group (optional)</div>
+                <div className="mono muted" style={{ fontSize: 10.5, fontWeight: 400 }}>map_group</div>
+              </div>
               <div className="kv-v" style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}>
                 <input
                   type="text"
@@ -456,7 +474,10 @@ export default function Settings() {
                 {typSup?.mapGroup?.total ? <span className="v2-badge b-neu">{typSup.mapGroup.count}/{typSup.mapGroup.total} ok</span> : null}
               </div>
 
-              <div className="kv-k">Disk / RAM thresholds (%)</div>
+              <div className="kv-k">
+                <div>Disk / RAM thresholds (%)</div>
+                <div className="mono muted" style={{ fontSize: 10.5, fontWeight: 400 }}>sys.disk_all · sys.disk_root · sys.mem_used_pct</div>
+              </div>
               <div className="kv-v" style={{ display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'center' }}>
                 <label className="v2-chk">
                   Disk ≤ <input
@@ -560,27 +581,28 @@ export default function Settings() {
         {/* FW Versions Table */}
         <div className="kv-box">
           <div className="kv-head" style={{ display: 'flex', flexWrap: 'wrap', gap: 8, justifyContent: 'space-between', alignItems: 'center' }}>
-            <span>{editTab} — Firmware component baselines ({Object.keys(activeCfg.fwVersions).length})</span>
+            <span>{editTab} — Firmware versions ({FW_VERSIONS_PREFIX}*, {Object.keys(activeCfg.fwVersions).length})</span>
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}>
               <input
                 type="search"
                 value={fwSearch}
                 onChange={(e) => setFwSearch(e.target.value)}
-                placeholder="Filter FW component..."
+                placeholder="Filter FW column..."
                 style={{ minWidth: 180 }}
               />
               <input
                 type="text"
                 value={newComp}
                 onChange={(e) => setNewComp(e.target.value)}
-                placeholder="Add component name..."
-                style={{ minWidth: 150 }}
+                placeholder="Add fw.PTS.basic_info.versions.*..."
+                style={{ minWidth: 190 }}
               />
               <button
                 type="button"
                 className="small"
                 onClick={() => {
-                  const c = newComp.trim();
+                  let c = newComp.trim();
+                  if (c.startsWith(FW_VERSIONS_PREFIX)) c = c.slice(FW_VERSIONS_PREFIX.length);
                   if (!c) return;
                   setActiveCfg((p) => ({ ...p, fwVersions: { ...p.fwVersions, [c]: p.fwVersions[c] || 'ignore' } }));
                   setNewComp('');
@@ -594,7 +616,7 @@ export default function Settings() {
             <table>
               <thead>
                 <tr>
-                  <th>Component</th>
+                  <th>Sheet column ({FW_VERSIONS_PREFIX}*)</th>
                   <th>Expected version (or &ldquo;ignore&rdquo; / &ldquo;absent&rdquo;)</th>
                   <th>Fleet match</th>
                   <th>Quick actions</th>
@@ -605,7 +627,10 @@ export default function Settings() {
                   const fs = typSup?.fw?.[comp];
                   return (
                     <tr key={comp}>
-                      <td className="mono bold">{comp}</td>
+                      <td className="mono">
+                        <div className="bold">{comp}</div>
+                        <div className="muted" style={{ fontSize: 10.5 }}>{FW_VERSIONS_PREFIX}{comp}</div>
+                      </td>
                       <td>
                         <input
                           type="text"

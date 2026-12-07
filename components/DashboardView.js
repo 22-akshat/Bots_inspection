@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useBaselines } from './BaselineContext';
 import { BotDetailDrawer, TableSettingsDrawer } from './BotDrawer';
+import { FW_VERSIONS_PREFIX } from '@/lib/constants';
 import {
   CHECK_META,
   COLUMN_LABELS,
@@ -759,7 +760,7 @@ export default function DashboardView({
 
                     <div className="kv-box">
                       <div className="kv-head" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
-                        <span>{typ} — Firmware versions ({f.components.length} checked components)</span>
+                        <span>{typ} — Firmware versions ({FW_VERSIONS_PREFIX}*, {f.components.length})</span>
                         <span>
                           {badge(`✓ match: ${f.match_count}`, 'b-ok')}{' '}
                           {badge(`${f.differs_count ? '✕' : '✓'} mismatch: ${f.differs_count}`, f.differs_count ? 'b-bad' : 'b-ok')}{' '}
@@ -808,7 +809,7 @@ export default function DashboardView({
 
                       <div style={{ overflowX: 'auto' }}>
                         <table>
-                          <thead><tr><th>FW Component</th><th>Check</th><th>Expected Version</th><th>Mismatch Versions &amp; Bots</th></tr></thead>
+                          <thead><tr><th>Sheet column ({FW_VERSIONS_PREFIX}*)</th><th>Check</th><th>Expected Version</th><th>Mismatch Versions &amp; Bots</th></tr></thead>
                           <tbody>
                             {compsToShow.length === 0 ? (
                               <tr>
@@ -822,7 +823,10 @@ export default function DashboardView({
                               const wrongVariants = c.variants.filter((vr) => !vr.is_usual);
                               return (
                                 <tr key={c.component}>
-                                  <td className="mono"><strong>{c.component}</strong></td>
+                                  <td className="mono">
+                                    <strong>{c.component}</strong>
+                                    <div className="muted" style={{ fontSize: 10.5 }}>{FW_VERSIONS_PREFIX}{c.component}</div>
+                                  </td>
                                   <td>{c.has_diff ? badge(`✕ ${c.wrong_count} wrong`, 'b-bad') : badge('✓ match', 'b-ok')}</td>
                                   <td className="mono">{badge(c.usual, 'b-ok')} <span className="muted">({c.usual_count})</span></td>
                                   <td className="cell-wrap">
@@ -990,7 +994,7 @@ export default function DashboardView({
                   type="button"
                   className={`v2-bar-row clickable${fwComp === bar.component ? ' selected' : ''}`}
                   onClick={() => setFwComp((prev) => (prev === bar.component ? '' : bar.component))}
-                  title={`Click to filter bots where ${bar.component} differs`}
+                  title={`Click to filter bots where ${FW_VERSIONS_PREFIX}${bar.component} differs`}
                 >
                   <div className="v2-bar-label mono">{bar.component}</div>
                   <div className="v2-bar-track"><div className="v2-bar-fill f-crit" style={{ width: `${bar.pct}%` }} /></div>

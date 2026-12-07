@@ -5,6 +5,7 @@ import { useBaselines } from '@/components/BaselineContext';
 import TrendChart from '@/components/TrendChart';
 import { EmptyState, Msg } from '@/components/ui';
 import { DEFAULT_DISK_THRESHOLD, DEFAULT_RAM_THRESHOLD, analyzeFleetV2 } from '@/lib/fleet-v2';
+import { FW_VERSIONS_PREFIX } from '@/lib/constants';
 import { useApi, fmtDate } from '@/lib/useApi';
 
 export default function Analysis() {
@@ -138,13 +139,13 @@ export default function Analysis() {
           </div>
 
           <div className="v2-card">
-            <div className="v2-card-head"><div className="v2-card-title">FW components that differ most</div></div>
+            <div className="v2-card-head"><div className="v2-card-title">FW components that differ most ({FW_VERSIONS_PREFIX}*)</div></div>
             <div className="v2-chart-body">
               {view.fwList.length === 0 ? (
                 <div style={{ fontSize: 12, color: 'var(--ok)', fontWeight: 600 }}>All FW components match across filtered bots.</div>
               ) : view.fwList.map(([comp, cnt]) => (
                 <div key={comp} className="v2-bar-row">
-                  <div className="v2-bar-label mono" title={comp}>{comp}</div>
+                  <div className="v2-bar-label mono" title={`${FW_VERSIONS_PREFIX}${comp}`}>{comp}</div>
                   <div className="v2-bar-track"><div className="v2-bar-fill f-warn" style={{ width: `${(cnt / view.fwMax) * 100}%` }} /></div>
                   <div className="v2-bar-val">{cnt}</div>
                 </div>

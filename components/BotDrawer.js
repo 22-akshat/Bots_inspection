@@ -99,11 +99,14 @@ export function BotDetailDrawer({ bot, baselines, baselineName, onClose }) {
 
           {bot.fw_diffs.length > 0 ? (
             <div className="kv-box">
-              <div className="kv-head">FW component differences ({bot.fw_diffs.length})</div>
+              <div className="kv-head">FW differences ({FW_VERSIONS_PREFIX}*, {bot.fw_diffs.length})</div>
               <div className="kv-grid">
                 {bot.fw_diffs.map((df) => (
                   <div key={df.component} style={{ display: 'contents' }}>
-                    <div className="kv-k kv-bad mono">{df.component}</div>
+                    <div className="kv-k kv-bad mono">
+                      <div>{df.component}</div>
+                      <div className="muted" style={{ fontSize: 10 }}>{FW_VERSIONS_PREFIX}{df.component}</div>
+                    </div>
                     <div className="kv-v kv-bad mono">{df.value} <span className="muted">(expected: {df.usual})</span></div>
                   </div>
                 ))}
