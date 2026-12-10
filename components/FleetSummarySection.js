@@ -428,19 +428,35 @@ function TimeCard({ time, activeChartIds, onSelectDrift, onSelectNtp }) {
 }
 
 function CameraRecheckCard({ camRecheck, activeChartIds, onSelectRecheck }) {
+  const enDiff = camRecheck.missingAll ? 0 : (camRecheck.enabled?.diffCount || 0);
+  const posDiff = camRecheck.missingAll ? 0 : (camRecheck.position?.diffCount || 0);
+  const threshDiff = camRecheck.missingAll ? 0 : (camRecheck.threshold?.diffCount || 0);
+  const totalDiff = enDiff + posDiff + threshDiff;
+  const totalNr = camRecheck.missingAll
+    ? 0
+    : Math.max(camRecheck.enabled?.nrCount || 0, camRecheck.position?.nrCount || 0, camRecheck.threshold?.nrCount || 0);
+  const badgeText = camRecheck.missingAll
+    ? 'No data'
+    : (totalDiff > 0 ? `${totalDiff} differ` : (totalNr > 0 ? `${totalNr} not rep` : 'all match'));
+  const badgeTone = camRecheck.missingAll
+    ? 'b-unk'
+    : (totalDiff > 0 ? 'b-bad' : (totalNr > 0 ? 'b-warn' : 'b-ok'));
+
   return (
     <CardShell
-      title="Enable camera recheck"
-      subtitle="enable (0/1), pos (700), thresh (25)"
-      badgeText={camRecheck.missingAll ? 'No data' : 'reported'}
-      badgeTone={camRecheck.missingAll ? 'b-unk' : 'b-ok'}
+      title="Camera recheck"
+      subtitle="enable (0/1), position (700), threshold (25)"
+      badgeText={badgeText}
+      badgeTone={badgeTone}
     >
       {camRecheck.missingAll ? (
         <MissingDataNotice keys={camRecheck.missingKeys} />
       ) : (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
           <div>
-            <div className="muted" style={{ fontSize: 10.5, fontWeight: 700, marginBottom: 2 }}>enable_camera_recheck</div>
+            <div className="muted" style={{ fontSize: 10.5, fontWeight: 700, marginBottom: 2 }}>
+              enable_camera_recheck (exp 0)
+            </div>
             <BarRows
               items={camRecheck.enabled.items}
               isItemSelected={(it) => activeChartIds.has(`recheck-enable-${it.value}`)}
@@ -449,20 +465,34 @@ function CameraRecheckCard({ camRecheck, activeChartIds, onSelectRecheck }) {
           </div>
           <div className="sum-two-hist">
             <div>
-              <div className="muted" style={{ fontSize: 10.5, fontWeight: 700, marginBottom: 2 }}>position (700)</div>
-              <BarRows
-                items={camRecheck.position.items}
-                isItemSelected={(it) => activeChartIds.has(`recheck-position-${it.value}`)}
-                onClickItem={(it) => onSelectRecheck('position', it.value)}
-              />
+              <div className="muted" style={{ fontSize: 10.5, fontWeight: 700, marginBottom: 2, display: 'flex', justifyContent: 'space-between', gap: 4 }}>
+                <span>position (700)</span>
+                <span className={`v2-badge ${posDiff ? 'b-bad' : 'b-ok'}`} style={{ padding: '0 4px', fontSize: 9.5 }}>{posDiff} diff</span>
+              </div>
+              {camRecheck.position.missingAll ? (
+                <MissingDataNotice keys={[CAM_RECHECK_POS_KEY]} />
+              ) : (
+                <BarRows
+                  items={camRecheck.position.items}
+                  isItemSelected={(it) => activeChartIds.has(`recheck-position-${it.value}`)}
+                  onClickItem={(it) => onSelectRecheck('position', it.value)}
+                />
+              )}
             </div>
             <div>
-              <div className="muted" style={{ fontSize: 10.5, fontWeight: 700, marginBottom: 2 }}>threshold (25)</div>
-              <BarRows
-                items={camRecheck.threshold.items}
-                isItemSelected={(it) => activeChartIds.has(`recheck-threshold-${it.value}`)}
-                onClickItem={(it) => onSelectRecheck('threshold', it.value)}
-              />
+              <div className="muted" style={{ fontSize: 10.5, fontWeight: 700, marginBottom: 2, display: 'flex', justifyContent: 'space-between', gap: 4 }}>
+                <span>threshold (25)</span>
+                <span className={`v2-badge ${threshDiff ? 'b-bad' : 'b-ok'}`} style={{ padding: '0 4px', fontSize: 9.5 }}>{threshDiff} diff</span>
+              </div>
+              {camRecheck.threshold.missingAll ? (
+                <MissingDataNotice keys={[CAM_RECHECK_THRESH_KEY]} />
+              ) : (
+                <BarRows
+                  items={camRecheck.threshold.items}
+                  isItemSelected={(it) => activeChartIds.has(`recheck-threshold-${it.value}`)}
+                  onClickItem={(it) => onSelectRecheck('threshold', it.value)}
+                />
+              )}
             </div>
           </div>
         </div>
@@ -742,7 +772,9 @@ export default function FleetSummarySection({
                 const k = sub === 'enable'
                   ? CAM_RECHECK_KEY
                   : (sub === 'position' ? CAM_RECHECK_POS_KEY : CAM_RECHECK_THRESH_KEY);
-                return (cleanFieldValue(b.raw_row?.[k]) ?? NOT_REPORTED) === val;
+                const raw = cleanFieldValue(b.raw_row?.[k]);
+                const norm = raw === null ? NOT_REPORTED : (Number.isFinite(Number(raw)) ? String(Number(raw)) : raw);
+                return norm === val;
               },
             })}
           />

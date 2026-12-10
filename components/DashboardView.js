@@ -695,25 +695,15 @@ export default function DashboardView({
       }
       return <span className="mono">{clean}</span>;
     }
-    if (col === CAM_RECHECK_KEY) {
+    if (col === CAM_RECHECK_KEY || col === CAM_RECHECK_POS_KEY || col === CAM_RECHECK_THRESH_KEY) {
+      if (bot.no_live_data) return badge('— n/a', 'b-unk');
       const clean = cleanFieldValue(val);
-      if (clean === null) return <span style={{ color: 'var(--soft)' }}>—</span>;
-      if (typeSummary.camRecheck?.enabled?.majority && clean !== typeSummary.camRecheck.enabled.majority) {
-        return badge(`✕ ${clean}`, 'b-bad', `Most common: ${typeSummary.camRecheck.enabled.majority}`);
-      }
-      return <span className="mono">{clean}</span>;
-    }
-    if (col === CAM_RECHECK_POS_KEY) {
-      const clean = cleanFieldValue(val);
-      if (clean === null) return <span style={{ color: 'var(--soft)' }}>—</span>;
-      if (clean !== '700') return badge(`✕ ${clean}`, 'b-bad', 'Expected: 700');
-      return <span className="mono">{clean}</span>;
-    }
-    if (col === CAM_RECHECK_THRESH_KEY) {
-      const clean = cleanFieldValue(val);
-      if (clean === null) return <span style={{ color: 'var(--soft)' }}>—</span>;
-      if (clean !== '25') return badge(`✕ ${clean}`, 'b-bad', 'Expected: 25');
-      return <span className="mono">{clean}</span>;
+      if (clean === null) return badge('? not reported', 'b-warn', 'Value missing/empty in import');
+      const expectedNum = col === CAM_RECHECK_KEY ? 0 : (col === CAM_RECHECK_POS_KEY ? 700 : 25);
+      const numVal = Number(clean);
+      const matches = Number.isFinite(numVal) && numVal === expectedNum;
+      if (!matches) return badge(`✕ ${clean}`, 'b-bad', `Expected: ${expectedNum}`);
+      return badge(`✓ ${clean}`, 'b-ok', `Expected: ${expectedNum}`);
     }
     if (val === null || val === undefined || val === '') return <span style={{ color: 'var(--soft)' }}>—</span>;
     return <span className="mono">{String(val)}</span>;
