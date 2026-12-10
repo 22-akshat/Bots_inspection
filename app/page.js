@@ -1,11 +1,11 @@
 'use client';
 import FleetSnapshotLoader from '@/components/FleetSnapshotLoader';
-import FleetSummaryView from '@/components/FleetSummaryView';
+import DashboardView from '@/components/DashboardView';
 
-export default function DashboardSummaryPage() {
+export default function DashboardPage() {
   return (
     <FleetSnapshotLoader>
-      {(props) => <FleetSummaryView {...props} />}
+      {(props) => <DashboardView {...props} />}
     </FleetSnapshotLoader>
   );
 }

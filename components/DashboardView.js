@@ -1,10 +1,11 @@
 'use client';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
-import { useSearchParams } from 'next/navigation';
 import { useBaselines } from './BaselineContext';
 import { BotDetailDrawer } from './BotDrawer';
-import TableSettingsDrawer from './TableSettingsDrawer';
+import FleetSummarySection from './FleetSummarySection';
+import InlineColumnsPanel from './InlineColumnsPanel';
+import { distributions } from '@/lib/analysis';
 import { FW_VERSIONS_PREFIX } from '@/lib/constants';
 import { DEFAULT_LOCAL_THRESHOLDS } from '@/lib/column-meta';
 import {
@@ -13,7 +14,6 @@ import {
   analyzeFleetV2,
   compareIds,
   computeComplianceSummary,
-  computeKpisV2,
 } from '@/lib/fleet-v2';
 import { downloadBlob } from '@/lib/download';
 import { fmtDate } from '@/lib/useApi';
@@ -87,115 +87,28 @@ export default function DashboardView({
   importInfo,
   imports = null,
   selectedImportId = '',
-  isLatestSelected = true,
   onSelectImport = null,
   previousId = null,
+  model = null,
+  baselines = null,
+  extraColumns = [],
   onExport = null,
-  showBackToSummary = false,
 }) {
   const { selectedBaseline } = useBaselines();
-  const searchParams = useSearchParams();
-  const spKey = searchParams ? searchParams.toString() : '';
 
-  const initParams = useMemo(() => {
-    const sp = new URLSearchParams(spKey);
-    const t = sp.get('type');
-    const tab = sp.get('tab');
-    return {
-      type: t === 'VTM' ? 'VTM' : 'HTM',
-      vda: sp.get('vda') || 'all',
-      q: sp.get('q') || '',
-      onlyVda: sp.get('vdaDiffers') === '1',
-      onlyFw: sp.get('fwDiffers') === '1',
-      onlyAlerts: sp.get('alerts') === '1',
-      fwComp: sp.get('fwComp') || '',
-      tab: ['all', 'compliance', 'fw-vda', 'map', 'alerts'].includes(tab) ? tab : 'all',
-      reach: ['reachable', 'dead'].includes(sp.get('reach')) ? sp.get('reach') : '',
-      status: sp.get('status') || '',
-      onlyMapUnusual: sp.get('mapUnusual') === '1',
-      plc: ['yes', 'no'].includes(sp.get('plc')) ? sp.get('plc') : '',
-      comp: ['match', 'mismatch', 'unknown', 'nodata'].includes(sp.get('comp')) ? sp.get('comp') : '',
-    };
-  }, [spKey]);
-
-  const [typeFilter, setTypeFilter] = useState(initParams.type);
-  const [vdaFilter, setVdaFilter] = useState(initParams.vda);
-  const [search, setSearch] = useState(initParams.q);
-  const [onlyVda, setOnlyVda] = useState(initParams.onlyVda);
-  const [onlyFw, setOnlyFw] = useState(initParams.onlyFw);
-  const [onlyAlerts, setOnlyAlerts] = useState(initParams.onlyAlerts);
-  const [fwComp, setFwComp] = useState(initParams.fwComp);
-  const [activeTab, setActiveTab] = useState(initParams.tab);
-  const [reachFilter, setReachFilter] = useState(initParams.reach);
-  const [statusFilter, setStatusFilter] = useState(initParams.status);
-  const [onlyMapUnusual, setOnlyMapUnusual] = useState(initParams.onlyMapUnusual);
-  const [plcFilter, setPlcFilter] = useState(initParams.plc);
-  const [compFilter, setCompFilter] = useState(initParams.comp);
+  const [typeFilter, setTypeFilter] = useState('HTM');
+  const [vdaFilter, setVdaFilter] = useState('all');
+  const [search, setSearch] = useState('');
+  const [onlyVda, setOnlyVda] = useState(false);
+  const [onlyFw, setOnlyFw] = useState(false);
+  const [onlyAlerts, setOnlyAlerts] = useState(false);
+  const [fwComp, setFwComp] = useState('');
+  const [chartFilter, setChartFilter] = useState(null);
+  const [activeTab, setActiveTab] = useState('all');
   const [showAllFwComps, setShowAllFwComps] = useState(false);
-  const [onlyMismatches, setOnlyMismatches] = useState(initParams.comp === 'mismatch');
+  const [onlyMismatches, setOnlyMismatches] = useState(false);
   const [failCheckFilter, setFailCheckFilter] = useState('');
   const [sort, setSort] = useState({ col: 'id', dir: 'asc' });
-
-  useEffect(() => {
-    setTypeFilter(initParams.type);
-    setVdaFilter(initParams.vda);
-    setSearch(initParams.q);
-    setOnlyVda(initParams.onlyVda);
-    setOnlyFw(initParams.onlyFw);
-    setOnlyAlerts(initParams.onlyAlerts);
-    setFwComp(initParams.fwComp);
-    setActiveTab(initParams.tab);
-    setReachFilter(initParams.reach);
-    setStatusFilter(initParams.status);
-    setOnlyMapUnusual(initParams.onlyMapUnusual);
-    setPlcFilter(initParams.plc);
-    setCompFilter(initParams.comp);
-    if (initParams.comp === 'mismatch') setOnlyMismatches(true);
-  }, [initParams]);
-
-  useEffect(() => {
-    if (!showBackToSummary || typeof window === 'undefined') return;
-    const sp = new URLSearchParams();
-    if (selectedImportId && !isLatestSelected) sp.set('import', String(selectedImportId));
-    if (typeFilter && typeFilter !== 'HTM') sp.set('type', typeFilter);
-    else if (typeFilter === 'HTM' && (vdaFilter !== 'all' || reachFilter || statusFilter || onlyFw || onlyVda || onlyAlerts || fwComp || onlyMapUnusual || plcFilter || compFilter || activeTab !== 'all' || search.trim())) {
-      sp.set('type', 'HTM');
-    }
-    if (activeTab && activeTab !== 'all') sp.set('tab', activeTab);
-    if (vdaFilter && vdaFilter !== 'all') sp.set('vda', vdaFilter);
-    if (search.trim()) sp.set('q', search.trim());
-    if (onlyVda) sp.set('vdaDiffers', '1');
-    if (onlyFw) sp.set('fwDiffers', '1');
-    if (onlyAlerts) sp.set('alerts', '1');
-    if (fwComp) sp.set('fwComp', fwComp);
-    if (reachFilter) sp.set('reach', reachFilter);
-    if (statusFilter) sp.set('status', statusFilter);
-    if (onlyMapUnusual) sp.set('mapUnusual', '1');
-    if (plcFilter) sp.set('plc', plcFilter);
-    if (compFilter) sp.set('comp', compFilter);
-    const qs = sp.toString();
-    const target = qs ? `${window.location.pathname}?${qs}` : window.location.pathname;
-    if (window.location.pathname + window.location.search !== target) {
-      window.history.replaceState(null, '', target);
-    }
-  }, [
-    showBackToSummary,
-    selectedImportId,
-    isLatestSelected,
-    typeFilter,
-    activeTab,
-    vdaFilter,
-    search,
-    onlyVda,
-    onlyFw,
-    onlyAlerts,
-    fwComp,
-    reachFilter,
-    statusFilter,
-    onlyMapUnusual,
-    plcFilter,
-    compFilter,
-  ]);
 
   const [thresholdOverridesByType, setThresholdOverridesByType] = useState({ HTM: {}, VTM: {} });
   const [visibleColsByType, setVisibleColsByType] = useState({
@@ -203,8 +116,9 @@ export default function DashboardView({
     VTM: DEFAULT_VISIBLE_COLUMNS,
   });
   const [selectedBotId, setSelectedBotId] = useState(null);
-  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [columnsOpen, setColumnsOpen] = useState(false);
 
+  const tableCardRef = useRef(null);
   const topScrollRef = useRef(null);
   const tableWrapRef = useRef(null);
   const tableRef = useRef(null);
@@ -213,6 +127,8 @@ export default function DashboardView({
 
   useEffect(() => {
     try {
+      const tParam = new URLSearchParams(window.location.search).get('type');
+      if (tParam === 'VTM' || tParam === 'HTM') setTypeFilter(tParam);
       const tabParam = new URLSearchParams(window.location.search).get('tab');
       if (tabParam && ['all', 'compliance', 'fw-vda', 'map', 'alerts'].includes(tabParam)) {
         setActiveTab(tabParam);
@@ -325,11 +241,6 @@ export default function DashboardView({
     [catalogForTypeMap]
   );
 
-  const baselineCheckedFw = useMemo(() => {
-    const fwMap = fleet.baselines?.expected_by_type?.[typeFilter]?.fw || {};
-    return Object.keys(fwMap);
-  }, [fleet.baselines, typeFilter]);
-
   const typeCounts = useMemo(() => {
     let htm = 0;
     let vtm = 0;
@@ -362,9 +273,32 @@ export default function DashboardView({
     }
   }, [catalogForTypeMap, sort.col]);
 
+  const dist = useMemo(
+    () => (model && baselines ? distributions(model, baselines, extraColumns) : null),
+    [model, baselines, extraColumns]
+  );
+
   function handleSelectType(nextType) {
     setTypeFilter(nextType);
     setFwComp('');
+    setChartFilter(null);
+  }
+
+  function handleSelectTableFilter(patch) {
+    if (!patch) return;
+    if (patch.kind === 'vda') {
+      setVdaFilter((prev) => (prev === patch.vda ? 'all' : patch.vda));
+      setActiveTab('all');
+    } else if (patch.kind === 'fwComp') {
+      setFwComp((prev) => (prev === patch.fwComp ? '' : patch.fwComp));
+      setActiveTab('all');
+    } else if (patch.kind === 'chart') {
+      setChartFilter((prev) => (prev && prev.key === patch.key ? null : patch));
+      setActiveTab('all');
+    }
+    if (tableCardRef.current) {
+      tableCardRef.current.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
   }
 
   // Single source of truth for KPIs + Compliance summary + downstream filtering
@@ -383,21 +317,12 @@ export default function DashboardView({
     [fleet.bots, typeFilter, vdaFilter]
   );
 
-  const kpis = useMemo(() => computeKpisV2(scopedBots), [scopedBots]);
   const compSummary = useMemo(() => computeComplianceSummary(scopedBots), [scopedBots]);
 
   const filteredBots = useMemo(() => {
     const q = search.trim().toLowerCase();
     return scopedBots.filter((b) => {
-      if (reachFilter === 'reachable' && b.is_dead) return false;
-      if (reachFilter === 'dead' && !b.is_dead) return false;
-      if (statusFilter) {
-        const st = String(b.raw_row?.bot_status || '').trim() || '(blank)';
-        if (st !== statusFilter) return false;
-      }
-      if (onlyMapUnusual && !b.map_unusual) return false;
-      if (plcFilter && b.plc_status !== plcFilter) return false;
-      if (compFilter && b.complianceStatus !== compFilter) return false;
+      if (chartFilter && chartFilter.predicate && !chartFilter.predicate(b)) return false;
       if (onlyAlerts && b.alert_count === 0) return false;
       if (onlyFw && b.fw_diff_count === 0) return false;
       if (onlyVda && !b.vda_unusual) return false;
@@ -405,24 +330,18 @@ export default function DashboardView({
       if (q && !b.id.toLowerCase().includes(q) && !b.ip.toLowerCase().includes(q)) return false;
       return true;
     });
-  }, [scopedBots, search, reachFilter, statusFilter, onlyMapUnusual, plcFilter, compFilter, onlyAlerts, onlyFw, onlyVda, fwComp]);
+  }, [scopedBots, search, chartFilter, onlyAlerts, onlyFw, onlyVda, fwComp]);
 
   const complianceBots = useMemo(() => {
     const q = search.trim().toLowerCase();
     return scopedBots.filter((b) => {
-      if (reachFilter === 'reachable' && b.is_dead) return false;
-      if (reachFilter === 'dead' && !b.is_dead) return false;
-      if (statusFilter) {
-        const st = String(b.raw_row?.bot_status || '').trim() || '(blank)';
-        if (st !== statusFilter) return false;
-      }
-      if (compFilter && b.complianceStatus !== compFilter) return false;
+      if (chartFilter && chartFilter.predicate && !chartFilter.predicate(b)) return false;
       if (onlyMismatches && !b.hasMismatch) return false;
       if (failCheckFilter && b.checks?.[failCheckFilter]?.status !== 'mismatch') return false;
       if (q && !b.id.toLowerCase().includes(q) && !b.ip.toLowerCase().includes(q)) return false;
       return true;
     });
-  }, [scopedBots, reachFilter, statusFilter, compFilter, onlyMismatches, failCheckFilter, search]);
+  }, [scopedBots, chartFilter, onlyMismatches, failCheckFilter, search]);
 
   const sortedBots = useMemo(
     () => [...filteredBots].sort((a, b) => compareSortVal(getCellValue(a, sort.col), getCellValue(b, sort.col), sort.col, sort.dir)),
@@ -434,46 +353,6 @@ export default function DashboardView({
       .filter((b) => b.alert_count > 0)
       .sort((a, b) => (a.has_critical !== b.has_critical ? (a.has_critical ? -1 : 1) : b.alert_count - a.alert_count));
   }, [filteredBots]);
-
-  const vdaBars = useMemo(() => {
-    const reach = fleet.bots.filter((b) => !b.no_live_data && (typeFilter === 'all' || b.type === typeFilter));
-    const counts = new Map();
-    const anyWrong = new Set();
-    for (const b of reach) {
-      counts.set(b.vda_version, (counts.get(b.vda_version) || 0) + 1);
-      if (b.vda_unusual || b.vda_status !== 'match') anyWrong.add(b.vda_version);
-    }
-    const items = [...counts.entries()].sort((a, b) => b[1] - a[1]);
-    const max = Math.max(1, ...items.map((x) => x[1]));
-    return items.map(([ver, cnt]) => ({ version: ver, count: cnt, pct: (cnt / max) * 100, isWrong: anyWrong.has(ver) }));
-  }, [fleet.bots, typeFilter]);
-
-  const fwBars = useMemo(() => {
-    const reach = fleet.bots.filter((b) => !b.no_live_data && (typeFilter === 'all' || b.type === typeFilter));
-    const map = new Map();
-    for (const b of reach) {
-      for (const df of (b.fw_wrong_diffs || [])) {
-        if (!map.has(df.component)) {
-          map.set(df.component, { count: 0, expectedSet: new Set(), actualCounts: new Map() });
-        }
-        const entry = map.get(df.component);
-        entry.count++;
-        entry.expectedSet.add(df.usual);
-        entry.actualCounts.set(df.value, (entry.actualCounts.get(df.value) || 0) + 1);
-      }
-    }
-    const items = [...map.entries()].map(([comp, info]) => {
-      const actualSorted = [...info.actualCounts.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
-      return {
-        component: comp,
-        count: info.count,
-        expected: [...info.expectedSet].join(' / '),
-        mostCommonActual: actualSorted[0]?.[0] || '—',
-      };
-    }).sort((a, b) => b.count - a.count || a.component.localeCompare(b.component));
-    const max = Math.max(1, ...items.map((x) => x.count));
-    return items.map((it) => ({ ...it, pct: (it.count / max) * 100 }));
-  }, [fleet.bots, typeFilter]);
 
   const activeTypes = typeFilter === 'all' ? ['HTM', 'VTM'] : [typeFilter];
   const fwVdaIssuesCount = activeTypes.reduce((acc, typ) => {
@@ -503,37 +382,6 @@ export default function DashboardView({
     const next = cleaned.includes('id') ? cleaned : ['id', ...cleaned];
     setVisibleColsByType((prev) => ({ ...prev, [typeFilter]: next }));
     try { localStorage.setItem(`${LS_COLS_PREFIX}${typeFilter}`, JSON.stringify(next)); } catch {}
-  }
-
-  function handleChangeThresholds(nextFull) {
-    const overrides = {};
-    for (const k of Object.keys(baselineDefaultThresholds)) {
-      const val = Number(nextFull[k]);
-      if (Number.isFinite(val) && val > 0 && val !== baselineDefaultThresholds[k]) {
-        overrides[k] = val;
-      }
-    }
-    setThresholdOverridesByType((prev) => ({ ...prev, [typeFilter]: overrides }));
-    try {
-      if (Object.keys(overrides).length > 0) {
-        localStorage.setItem(`${LS_THRESH_PREFIX}${typeFilter}`, JSON.stringify(overrides));
-      } else {
-        localStorage.removeItem(`${LS_THRESH_PREFIX}${typeFilter}`);
-      }
-      if (overrides.diskWarn !== undefined) localStorage.setItem(LS_DISK_KEY, String(overrides.diskWarn));
-      else localStorage.removeItem(LS_DISK_KEY);
-      if (overrides.ramWarn !== undefined) localStorage.setItem(LS_RAM_KEY, String(overrides.ramWarn));
-      else localStorage.removeItem(LS_RAM_KEY);
-    } catch {}
-  }
-
-  function handleResetThresholds() {
-    setThresholdOverridesByType((prev) => ({ ...prev, [typeFilter]: {} }));
-    try {
-      localStorage.removeItem(`${LS_THRESH_PREFIX}${typeFilter}`);
-      localStorage.removeItem(LS_DISK_KEY);
-      localStorage.removeItem(LS_RAM_KEY);
-    } catch {}
   }
 
   function colHeaderLabel(col) {
@@ -694,22 +542,11 @@ export default function DashboardView({
     return <span className="mono">{String(val)}</span>;
   }
 
-  let botsSub = <><span>HTM: {kpis.htm}</span><span>&middot;</span><span>VTM: {kpis.vtm}</span></>;
-  if (typeFilter === 'HTM' || typeFilter === 'VTM') {
-    botsSub = <><span>reachable {typeFilter}</span>{vdaFilter !== 'all' ? <><span>&middot;</span><span>VDA {vdaFilter}</span></> : null}</>;
-  } else if (vdaFilter !== 'all') {
-    botsSub = <><span>HTM: {kpis.htm}</span><span>&middot;</span><span>VTM: {kpis.vtm}</span><span>&middot;</span><span>VDA {vdaFilter}</span></>;
-  }
-
   const activeFilterChips = [];
   if (vdaFilter !== 'all') activeFilterChips.push({ key: 'vda', label: `VDA: ${vdaFilter}`, clear: () => setVdaFilter('all') });
-  if (reachFilter) activeFilterChips.push({ key: 'reach', label: reachFilter === 'dead' ? 'Dead bots only' : 'Reachable only', clear: () => setReachFilter('') });
-  if (statusFilter) activeFilterChips.push({ key: 'status', label: `Status: ${statusFilter}`, clear: () => setStatusFilter('') });
+  if (chartFilter) activeFilterChips.push({ key: 'chart', label: chartFilter.label, clear: () => setChartFilter(null) });
   if (onlyVda) activeFilterChips.push({ key: 'vdaDiffers', label: 'VDA differs', clear: () => setOnlyVda(false) });
   if (onlyFw) activeFilterChips.push({ key: 'fwDiffers', label: 'FW differs', clear: () => setOnlyFw(false) });
-  if (onlyMapUnusual) activeFilterChips.push({ key: 'mapUnusual', label: 'Map not usual', clear: () => setOnlyMapUnusual(false) });
-  if (plcFilter) activeFilterChips.push({ key: 'plc', label: `PLC: ${plcFilter}`, clear: () => setPlcFilter('') });
-  if (compFilter) activeFilterChips.push({ key: 'comp', label: `Compliance: ${compFilter}`, clear: () => { setCompFilter(''); setOnlyMismatches(false); } });
   if (onlyAlerts) activeFilterChips.push({ key: 'alerts', label: 'Alerts only', clear: () => setOnlyAlerts(false) });
   if (fwComp) activeFilterChips.push({ key: 'fwComp', label: `FW: ${fwComp}`, clear: () => setFwComp('') });
   if (search.trim()) activeFilterChips.push({ key: 'q', label: `Search: ${search.trim()}`, clear: () => setSearch('') });
@@ -721,84 +558,19 @@ export default function DashboardView({
     setOnlyFw(false);
     setOnlyAlerts(false);
     setFwComp('');
-    setReachFilter('');
-    setStatusFilter('');
-    setOnlyMapUnusual(false);
-    setPlcFilter('');
-    setCompFilter('');
+    setChartFilter(null);
     setOnlyMismatches(false);
     setFailCheckFilter('');
   }
 
-  const summaryHref = selectedImportId && !isLatestSelected ? `/?import=${selectedImportId}` : '/';
-
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-      {showBackToSummary ? (
-        <div className="bots-nav-strip">
-          <Link className="btn small" href={summaryHref}>&larr; Back to summary</Link>
-          {activeFilterChips.map((ch) => (
-            <span key={ch.key} className="bots-filter-chip">
-              <span>{ch.label}</span>
-              <button type="button" onClick={ch.clear} aria-label={`Remove ${ch.label} filter`}>×</button>
-            </span>
-          ))}
-          {activeFilterChips.length > 1 ? (
-            <button type="button" className="small" onClick={clearAllFilters}>Clear all</button>
-          ) : null}
-        </div>
-      ) : null}
-
-      {/* Snapshot bar + Shared Filters */}
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+      {/* 1. TOP BAR */}
       <section className="v2-filter-bar">
         <div className="v2-seg" role="group" aria-label="Bot type filter">
           <button type="button" className={typeFilter === 'HTM' ? 'active' : ''} onClick={() => handleSelectType('HTM')}>HTM ({typeCounts.htm})</button>
           <button type="button" className={typeFilter === 'VTM' ? 'active' : ''} onClick={() => handleSelectType('VTM')}>VTM ({typeCounts.vtm})</button>
         </div>
-
-        <select value={vdaFilter} onChange={(e) => setVdaFilter(e.target.value)} aria-label="Filter by VDA version">
-          <option value="all">All VDA ({vdaOptions.total})</option>
-          {vdaFilter === '(blank)' ? <option value="(blank)">(blank)</option> : null}
-          {vdaOptions.items.map(([ver, cnt]) => (
-            <option key={ver} value={ver}>{ver} ({cnt})</option>
-          ))}
-        </select>
-
-        <input
-          type="search"
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-          placeholder="Search bot ID or IP..."
-          style={{ width: 165, minWidth: 140 }}
-          aria-label="Search bots"
-        />
-
-        <label className="v2-chk">
-          <input type="checkbox" checked={onlyVda} onChange={(e) => setOnlyVda(e.target.checked)} />
-          VDA differs
-        </label>
-        <label className="v2-chk">
-          <input type="checkbox" checked={onlyFw} onChange={(e) => setOnlyFw(e.target.checked)} />
-          FW differs
-        </label>
-        <label className="v2-chk">
-          <input type="checkbox" checked={onlyAlerts} onChange={(e) => setOnlyAlerts(e.target.checked)} />
-          Alerts
-        </label>
-
-        {fwComp ? (
-          <span className="v2-badge b-bad">
-            FW: {fwComp}
-            <button
-              type="button"
-              onClick={() => setFwComp('')}
-              style={{ border: 0, background: 'none', color: 'inherit', fontWeight: 700, padding: '0 0 0 5px' }}
-              aria-label="Clear FW component filter"
-            >
-              ×
-            </button>
-          </span>
-        ) : null}
 
         <div style={{ marginLeft: 'auto', display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}>
           {imports && onSelectImport ? (
@@ -806,7 +578,7 @@ export default function DashboardView({
               value={selectedImportId || ''}
               onChange={(e) => onSelectImport(e.target.value)}
               aria-label="Choose saved import"
-              style={{ maxWidth: 205 }}
+              style={{ maxWidth: 230 }}
             >
               {imports.map((i) => <option key={i.id} value={i.id}>#{i.id} · {i.fileName} · {fmtDate(i.createdAt)}</option>)}
             </select>
@@ -814,7 +586,6 @@ export default function DashboardView({
             <span className="muted">{importInfo.fileName} · {fmtDate(importInfo.createdAt)}</span>
           )}
           {previousId ? <Link className="btn small" href={`/history?from=${previousId}&to=${importInfo.id}`}>Diff</Link> : null}
-          <button type="button" className="small" onClick={() => setSettingsOpen(true)}>Columns</button>
           {onExport ? (
             <button
               type="button"
@@ -833,100 +604,125 @@ export default function DashboardView({
         </div>
       </section>
 
-      {/* 5-card KPI Band (scoped to type + VDA filter, no With alerts card) */}
-      <section className="v2-kpi-band" aria-label="Fleet summary KPIs">
-        <div className="v2-kpi">
-          <div className="v2-kpi-label">Bots</div>
-          <div className="v2-kpi-val" style={{ color: 'var(--ok)' }}>
-            {kpis.reachable} <span style={{ fontSize: 13, fontWeight: 500, color: 'var(--muted)' }}>/ {kpis.total}</span>
+      {/* 2. TYPE-SPECIFIC SUMMARY SECTION */}
+      <FleetSummarySection
+        typeFilter={typeFilter}
+        fleetBots={fleet.bots}
+        vdaDistRows={dist?.vda?.[typeFilter] || []}
+        expectedByType={fleet.baselines?.expected_by_type}
+        activeVda={vdaFilter}
+        onSelectTableFilter={handleSelectTableFilter}
+      />
+
+      {/* 3. MAIN TABLE (full width below summary) */}
+      <section ref={tableCardRef} className="v2-card" aria-label="Main fleet table">
+        <div className="v2-card-head">
+          <div className="v2-subtabs">
+            <button type="button" className={`v2-subtab${activeTab === 'all' ? ' active' : ''}`} onClick={() => setActiveTab('all')}>
+              All bots {badge(String(sortedBots.length), 'b-neu')}
+            </button>
+            <button type="button" className={`v2-subtab${activeTab === 'compliance' ? ' active' : ''}`} onClick={() => setActiveTab('compliance')}>
+              Compliance {badge(
+                compSummary.withMismatch ? `${compSummary.withMismatch} mismatch` : 'all match',
+                compSummary.withMismatch ? 'b-bad' : 'b-ok'
+              )}
+            </button>
+            <button type="button" className={`v2-subtab${activeTab === 'fw-vda' ? ' active' : ''}`} onClick={() => setActiveTab('fw-vda')}>
+              FW &amp; VDA {badge(fwVdaIssuesCount ? `${fwVdaIssuesCount} issue${fwVdaIssuesCount === 1 ? '' : 's'}` : 'all OK', fwVdaIssuesCount ? 'b-bad' : 'b-ok')}
+            </button>
+            <button type="button" className={`v2-subtab${activeTab === 'map' ? ' active' : ''}`} onClick={() => setActiveTab('map')}>
+              Map
+            </button>
+            <button type="button" className={`v2-subtab${activeTab === 'alerts' ? ' active' : ''}`} onClick={() => setActiveTab('alerts')}>
+              Alerts {badge(String(alertBots.length), 'b-neu')}
+            </button>
           </div>
-          <div className="v2-kpi-sub">{botsSub}</div>
-        </div>
 
-        <div className="v2-kpi">
-          <div className="v2-kpi-label">Dead</div>
-          <div className="v2-kpi-val" style={{ color: kpis.dead ? 'var(--crit)' : 'var(--ok)' }}>{kpis.dead}</div>
-          <div className="v2-kpi-sub">SSH failed</div>
-        </div>
-
-        <button
-          type="button"
-          className={`v2-kpi clickable${onlyFw ? ' active-filter' : ''}`}
-          onClick={() => setOnlyFw((v) => !v)}
-          title="Click to filter bots with wrong FW"
-        >
-          <div className="v2-kpi-label">FW differs</div>
-          <div className="v2-kpi-val" style={{ color: kpis.fw_wrong ? 'var(--crit)' : 'var(--ok)' }}>{kpis.fw_wrong}</div>
-          <div className="v2-kpi-sub">
-            {badge(`wrong: ${kpis.fw_wrong}`, kpis.fw_wrong ? 'b-bad' : 'b-ok')}{' '}
-            {badge(`unknown: ${kpis.fw_unknown}`, kpis.fw_unknown ? 'b-warn' : 'b-neu')}
-          </div>
-          <div className="muted" style={{ fontSize: 11, marginTop: 2 }}>
-            Bots with at least one FW component different from the baseline.
-          </div>
-        </button>
-
-        <div className="v2-kpi">
-          <div className="v2-kpi-label">Map not the usual</div>
-          <div className="v2-kpi-val" style={{ color: kpis.map_unusual ? 'var(--crit)' : 'var(--ok)' }}>{kpis.map_unusual}</div>
-          <div className="v2-kpi-sub">per-type md5 check</div>
-        </div>
-
-        <div className="v2-kpi">
-          <div className="v2-kpi-label">PLC configured</div>
-          <div className="v2-kpi-val" style={{ color: 'var(--ok)' }}>{kpis.plc_yes}</div>
-          <div className="v2-kpi-sub">
-            {badge(`no: ${kpis.plc_no}`, kpis.plc_no ? 'b-bad' : 'b-ok')}{' '}
-            {badge(`other: ${kpis.plc_other}`, 'b-unk')}
-          </div>
-        </div>
-      </section>
-
-      {/* Main Dashboard Grid */}
-      <section className="v2-dash-grid">
-        {/* Left: All bots | Compliance | FW & VDA | Map | Alerts */}
-        <div className="v2-card">
-          <div className="v2-card-head">
-            <div className="v2-subtabs">
-              <button type="button" className={`v2-subtab${activeTab === 'all' ? ' active' : ''}`} onClick={() => setActiveTab('all')}>
-                All bots {badge(String(sortedBots.length), 'b-neu')}
-              </button>
-              <button type="button" className={`v2-subtab${activeTab === 'compliance' ? ' active' : ''}`} onClick={() => setActiveTab('compliance')}>
-                Compliance {badge(
-                  compSummary.withMismatch ? `${compSummary.withMismatch} mismatch` : 'all match',
-                  compSummary.withMismatch ? 'b-bad' : 'b-ok'
-                )}
-              </button>
-              <button type="button" className={`v2-subtab${activeTab === 'fw-vda' ? ' active' : ''}`} onClick={() => setActiveTab('fw-vda')}>
-                FW &amp; VDA {badge(fwVdaIssuesCount ? `${fwVdaIssuesCount} issue${fwVdaIssuesCount === 1 ? '' : 's'}` : 'all OK', fwVdaIssuesCount ? 'b-bad' : 'b-ok')}
-              </button>
-              <button type="button" className={`v2-subtab${activeTab === 'map' ? ' active' : ''}`} onClick={() => setActiveTab('map')}>
-                Map
-              </button>
-              <button type="button" className={`v2-subtab${activeTab === 'alerts' ? ' active' : ''}`} onClick={() => setActiveTab('alerts')}>
-                Alerts {badge(String(alertBots.length), 'b-neu')}
-              </button>
-            </div>
-
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}>
             {activeTab === 'all' ? (
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}>
+              <>
                 <button type="button" className="small" onClick={() => { if (tableWrapRef.current) tableWrapRef.current.scrollLeft = 0; }}>Start</button>
                 <button type="button" className="small" onClick={() => { if (tableWrapRef.current) tableWrapRef.current.scrollLeft -= 320; }}>&larr; Left</button>
                 <button type="button" className="small" onClick={() => { if (tableWrapRef.current) tableWrapRef.current.scrollLeft += 320; }}>Right &rarr;</button>
                 <button type="button" className="small" onClick={exportCsv}>Export CSV</button>
-              </div>
+              </>
             ) : null}
 
             {activeTab === 'compliance' ? (
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
+              <>
                 <label className="v2-chk">
                   <input type="checkbox" checked={onlyMismatches} onChange={(e) => setOnlyMismatches(e.target.checked)} />
                   Show only mismatches
                 </label>
                 <button type="button" className="small" onClick={exportComplianceCsv}>Export Compliance CSV</button>
-              </div>
+              </>
             ) : null}
+
+            <button
+              type="button"
+              className={`small${columnsOpen ? ' primary' : ''}`}
+              onClick={() => setColumnsOpen((v) => !v)}
+              aria-expanded={columnsOpen}
+            >
+              Columns
+            </button>
           </div>
+        </div>
+
+        {/* Table Filter Toolbar */}
+        <div style={{ padding: '8px 12px', borderBottom: '1px solid var(--line)', display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'center', background: 'var(--panel)' }}>
+          <select value={vdaFilter} onChange={(e) => setVdaFilter(e.target.value)} aria-label="Filter by VDA version">
+            <option value="all">All VDA ({vdaOptions.total})</option>
+            {vdaFilter === '(blank)' ? <option value="(blank)">(blank)</option> : null}
+            {vdaOptions.items.map(([ver, cnt]) => (
+              <option key={ver} value={ver}>{ver} ({cnt})</option>
+            ))}
+          </select>
+
+          <input
+            type="search"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Search bot ID or IP..."
+            style={{ width: 175, minWidth: 140 }}
+            aria-label="Search bots"
+          />
+
+          <label className="v2-chk">
+            <input type="checkbox" checked={onlyVda} onChange={(e) => setOnlyVda(e.target.checked)} />
+            VDA differs
+          </label>
+          <label className="v2-chk">
+            <input type="checkbox" checked={onlyFw} onChange={(e) => setOnlyFw(e.target.checked)} />
+            FW differs
+          </label>
+          <label className="v2-chk">
+            <input type="checkbox" checked={onlyAlerts} onChange={(e) => setOnlyAlerts(e.target.checked)} />
+            Alerts
+          </label>
+
+          {activeFilterChips.map((ch) => (
+            <span key={ch.key} className="bots-filter-chip">
+              <span>{ch.label}</span>
+              <button type="button" onClick={ch.clear} aria-label={`Remove ${ch.label} filter`}>&times;</button>
+            </span>
+          ))}
+          {activeFilterChips.length > 0 ? (
+            <button type="button" className="small" onClick={clearAllFilters}>Clear all</button>
+          ) : null}
+        </div>
+
+        {/* 4. INLINE COLUMNS SETTINGS (right under table header) */}
+        {columnsOpen ? (
+          <InlineColumnsPanel
+            activeType={typeFilter}
+            catalog={catalogForType}
+            visibleCols={visibleCols}
+            defaultCols={defaultColsForType}
+            onChangeVisibleCols={handleSaveCols}
+            onClose={() => setColumnsOpen(false)}
+          />
+        ) : null}
 
           {/* Tab: All bots */}
           {activeTab === 'all' ? (
@@ -1387,65 +1183,6 @@ export default function DashboardView({
               </table>
             </div>
           ) : null}
-        </div>
-
-        {/* Right Column: VDA versions + FW wrong components */}
-        <div className="v2-right-col">
-          <aside className="v2-card">
-            <div className="v2-card-head">
-              <div className="v2-card-title">VDA versions</div>
-              {badge(typeFilter === 'all' ? 'All reachable' : `${typeFilter} reachable`, 'b-neu')}
-            </div>
-            <div className="v2-chart-body">
-              {vdaBars.length === 0 ? (
-                <div className="muted">No reachable bots in filter.</div>
-              ) : vdaBars.map((bar) => (
-                <button
-                  key={bar.version}
-                  type="button"
-                  className={`v2-bar-row clickable${vdaFilter === bar.version ? ' selected' : ''}`}
-                  onClick={() => setVdaFilter((prev) => (prev === bar.version ? 'all' : bar.version))}
-                  title={`Click to filter by ${bar.version}`}
-                >
-                  <div className="v2-bar-label mono">{bar.version}</div>
-                  <div className="v2-bar-track"><div className={`v2-bar-fill ${bar.isWrong ? 'f-crit' : 'f-ok'}`} style={{ width: `${bar.pct}%` }} /></div>
-                  <div className="v2-bar-val">{bar.count}</div>
-                </button>
-              ))}
-            </div>
-          </aside>
-
-          <aside className="v2-card">
-            <div className="v2-card-head">
-              <div className="v2-card-title">FW wrong components</div>
-              {badge(typeFilter === 'all' ? 'All reachable' : `${typeFilter} reachable`, 'b-neu')}
-            </div>
-            <div className="v2-chart-body">
-              {fwBars.length === 0 ? (
-                <div style={{ fontSize: 12, color: 'var(--ok)', fontWeight: 600 }}>All checked FW components match baseline.</div>
-              ) : fwBars.map((bar) => (
-                <button
-                  key={bar.component}
-                  type="button"
-                  className={`v2-bar-row clickable${fwComp === bar.component ? ' selected' : ''}`}
-                  style={{ display: 'flex', flexDirection: 'column', alignItems: 'stretch', gap: 4, padding: '6px 8px', border: '1px solid var(--line)', borderRadius: 6 }}
-                  onClick={() => setFwComp((prev) => (prev === bar.component ? '' : bar.component))}
-                  title={`Click to filter bots where ${bar.component} differs`}
-                >
-                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 36px', alignItems: 'center', gap: 8 }}>
-                    <div className="v2-bar-label mono">{bar.component}</div>
-                    <div className="v2-bar-val"><strong>{bar.count}</strong></div>
-                  </div>
-                  <div className="v2-bar-track"><div className="v2-bar-fill f-crit" style={{ width: `${bar.pct}%` }} /></div>
-                  <div className="mono muted" style={{ fontSize: 10.5, overflowWrap: 'anywhere' }}>
-                    <div>Baseline: {bar.expected}</div>
-                    <div>Most common actual: {bar.mostCommonActual}</div>
-                  </div>
-                </button>
-              ))}
-            </div>
-          </aside>
-        </div>
       </section>
 
       <BotDetailDrawer
@@ -1457,21 +1194,6 @@ export default function DashboardView({
         importsCount={imports ? imports.length : 0}
         localThresholds={effectiveThresholds}
         onClose={() => setSelectedBotId(null)}
-      />
-
-      <TableSettingsDrawer
-        open={settingsOpen}
-        onClose={() => setSettingsOpen(false)}
-        activeType={typeFilter}
-        thresholds={effectiveThresholds}
-        defaultThresholds={baselineDefaultThresholds}
-        onChangeThresholds={handleChangeThresholds}
-        onResetThresholds={handleResetThresholds}
-        catalog={catalogForType}
-        visibleCols={visibleCols}
-        defaultCols={defaultColsForType}
-        onChangeVisibleCols={handleSaveCols}
-        baselineCheckedFw={baselineCheckedFw}
       />
     </div>
   );
