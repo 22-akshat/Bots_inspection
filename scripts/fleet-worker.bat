@@ -161,7 +161,7 @@ set "REMOTE_CMD=bash -lc 'cd %SCRIPT_DIR% && python3 -u %SCRIPT_NAME%'"
 > "%RUNCMD%" (
   echo @echo off
   echo %%SSH_BASE%% "%%REMOTE_CMD%%" ^< nul ^> "%%RUNLOG%%" 2^>^&1
-  echo ^>"%%DONEFILE%%" echo %%%%ERRORLEVEL%%%%
+  echo ^>"%%DONEFILE%%" echo %%ERRORLEVEL%%
 )
 
 start /b "" cmd.exe /c call "%RUNCMD%"
@@ -179,7 +179,8 @@ if "%WAS_CANCELLED%"=="1" (
 if not exist "%DONEFILE%" goto stream_wait
 
 call :flush_logs
-set /p SSH_RC=<"%DONEFILE%"
+set "SSH_RC="
+for /f "usebackq tokens=1" %%R in ("%DONEFILE%") do set "SSH_RC=%%R"
 if not "%SSH_RC%"=="0" (
   call :fail_job "Remote script SSH exited with code %SSH_RC%. Check Live logs."
   goto :eof
@@ -192,7 +193,7 @@ call :write_extractor_b64
 
 set "PAYLOAD=%TMPDIR%\payload.json"
 set "EXTERR=%TMPDIR%\exterr.txt"
-%SSH_BASE% "sh -c 'tr -d \\015\\012 | base64 -d > /tmp/.fw_ext_%JOB_ID%.py && python3 /tmp/.fw_ext_%JOB_ID%.py %REMOTE_EXCEL% %JOB_ID% %WORKER_NAME% %WANTED_COLS% %WANTED_PREFIXES%; rc=$?; rm -f /tmp/.fw_ext_%JOB_ID%.py; exit $rc'" < "%TMPDIR%\extract.b64" > "%PAYLOAD%" 2> "%EXTERR%"
+%SSH_BASE% "tr -d '\015\012' | base64 -d > /tmp/.fw_ext_%JOB_ID%.py && python3 /tmp/.fw_ext_%JOB_ID%.py %REMOTE_EXCEL% %JOB_ID% '%WORKER_NAME%' '%WANTED_COLS%' '%WANTED_PREFIXES%'; rc=$?; rm -f /tmp/.fw_ext_%JOB_ID%.py; exit $rc" < "%TMPDIR%\extract.b64" > "%PAYLOAD%" 2> "%EXTERR%"
 if errorlevel 1 (
   type "%EXTERR%"
   call :fail_job "Failed to extract Excel data on remote host."
