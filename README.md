@@ -22,6 +22,7 @@ Stack: Next.js 14 (App Router, plain JavaScript), Prisma 5, Postgres. No login.
 ## How it works
 
 - **Import** reads the xlsx in the browser (the 24 MB sheet is streamed, nothing large is uploaded). Only the columns the app uses are sent to `/api/imports`.
+- **Direct SSH Fleet Sync (local)**: When `FLEET_SSH_*` env vars are set in `.env`, the Import page also lets you trigger `script_fetch_only.py` over SSH (with optional jump host), watch live logs, and import the generated `.xlsx` without downloading/uploading it manually.
 - Each import is **appended** as a new snapshot (`Import` + one `BotSnapshot` per bot). Nothing is overwritten.
 - Before saving, the Import page compares the new file with the latest saved import and shows: version moves grouped by "N bots went A -> B", status changes (for example ready -> dead_bot), new bots and every change bot by bot. Bots that are in the database but not in the new sheet are ignored.
 - A bot that is `dead_bot` in either import only reports its status (its other values are blank anyway).

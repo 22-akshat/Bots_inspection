@@ -1,5 +1,5 @@
 'use client';
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import DiffView from '@/components/DiffView';
 import { Tiles, Msg } from '@/components/ui';
@@ -12,15 +12,82 @@ export default function ImportPage() {
   const settings = useApi('/api/settings');
   const imports = useApi('/api/imports');
   const latest = useApi('/api/imports/latest');
+  const syncStatus = useApi('/api/sync');
   const fileRef = useRef(null);
+  const handledJobId = useRef(null);
   const [progress, setProgress] = useState(null);
   const [parsed, setParsed] = useState(null);
   const [err, setErr] = useState('');
   const [note, setNote] = useState('');
+  const [autoSave, setAutoSave] = useState(false);
+  const [syncStarting, setSyncStarting] = useState(false);
+  const [syncCancelling, setSyncCancelling] = useState(false);
   const [saving, setSaving] = useState(false);
   const [deletingId, setDeletingId] = useState(null);
   const [saved, setSaved] = useState(null);
   const [over, setOver] = useState(false);
+
+  const syncData = syncStatus.data;
+  const syncJob = syncData ? syncData.job : null;
+  const syncRunning = Boolean(syncJob && syncJob.status === 'running');
+
+  useEffect(() => {
+    if (!syncRunning) return;
+    const t = setInterval(() => {
+      syncStatus.reload();
+    }, 1500);
+    return () => clearInterval(t);
+  }, [syncRunning, syncStatus.reload]);
+
+  useEffect(() => {
+    if (!syncJob || syncJob.status === 'running' || syncJob.acknowledged) return;
+    if (handledJobId.current === syncJob.id) return;
+    handledJobId.current = syncJob.id;
+
+    if (syncJob.status === 'completed') {
+      if (syncJob.savedImport) {
+        setSaved(syncJob.savedImport);
+        setParsed(null);
+        setNote('');
+        latest.reload();
+        imports.reload();
+      } else if (syncJob.result) {
+        setParsed(syncJob.result);
+        setSaved(null);
+      }
+      sendJson('/api/sync', 'PATCH', { id: syncJob.id }).catch(() => {});
+    } else if (syncJob.status === 'failed' && syncJob.error) {
+      setErr('Fleet sync failed: ' + syncJob.error);
+    }
+  }, [syncJob]);
+
+  async function startFleetSync() {
+    setSyncStarting(true);
+    setErr('');
+    setSaved(null);
+    setParsed(null);
+    handledJobId.current = null;
+    try {
+      await sendJson('/api/sync', 'POST', { autoSave, note });
+      await syncStatus.reload();
+    } catch (e) {
+      setErr('Could not start fleet sync: ' + e.message);
+    } finally {
+      setSyncStarting(false);
+    }
+  }
+
+  async function cancelFleetSync() {
+    setSyncCancelling(true);
+    try {
+      await sendJson('/api/sync', 'DELETE');
+      await syncStatus.reload();
+    } catch (e) {
+      setErr('Could not cancel sync: ' + e.message);
+    } finally {
+      setSyncCancelling(false);
+    }
+  }
 
   async function pick(file) {
     if (!file || !settings.data) return;
@@ -80,13 +147,120 @@ export default function ImportPage() {
 
   const c = model ? model.counts : null;
   const list = imports.data || [];
+  const syncPct = syncJob && syncJob.totalBots
+    ? Math.min(99, Math.round((syncJob.processedBots / syncJob.totalBots) * 100))
+    : null;
+  const phaseLabels = {
+    connecting: 'Connecting via SSH…',
+    running_script: 'Running remote fetch script…',
+    downloading_excel: 'Downloading generated Excel…',
+    parsing: 'Parsing bot data…',
+    saving: 'Saving snapshot to database…',
+    done: 'Sync complete',
+    error: 'Sync stopped',
+  };
 
   return (
     <>
       <header>
         <h1>Import data</h1>
-        <p className="muted">The file is read in your browser. Only the columns this app uses are sent to the database, never the whole sheet.</p>
+        <p className="muted">Fetch directly from the fleet over SSH, or drop a local Excel/CSV file below.</p>
       </header>
+
+      <section className="sec v2-card" style={{ padding: 16 }}>
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, justifyContent: 'space-between', alignItems: 'center' }}>
+          <div style={{ minWidth: 0 }}>
+            <h2 style={{ marginBottom: 4 }}>Fetch directly from fleet</h2>
+            {syncData && syncData.configured ? (
+              <p className="muted">
+                Connects to <span className="mono">{syncData.targetLabel}</span> and runs <span className="mono">{syncData.remoteScript}</span>.
+              </p>
+            ) : (
+              <p className="muted">
+                {syncStatus.loading
+                  ? 'Checking SSH sync configuration…'
+                  : 'Remote SSH sync is not configured in this environment. Set FLEET_SSH_* in .env for local one-click sync, or upload a file below.'}
+              </p>
+            )}
+          </div>
+          <div className="tools" style={{ gap: 10 }}>
+            {syncData && syncData.configured ? (
+              <>
+                <label>
+                  <input type="checkbox" checked={autoSave} disabled={syncRunning} onChange={(e) => setAutoSave(e.target.checked)} />
+                  Auto-save snapshot
+                </label>
+                {syncRunning ? (
+                  <button type="button" className="danger" disabled={syncCancelling} onClick={cancelFleetSync}>
+                    {syncCancelling ? 'Cancelling…' : 'Cancel sync'}
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className="primary"
+                    disabled={syncStarting || !settings.data}
+                    onClick={startFleetSync}
+                  >
+                    {syncStarting ? 'Starting…' : 'Fetch from Fleet'}
+                  </button>
+                )}
+              </>
+            ) : null}
+          </div>
+        </div>
+
+        {autoSave && !syncRunning && syncData && syncData.configured ? (
+          <div className="tools">
+            <input
+              type="text"
+              value={note}
+              onChange={(e) => setNote(e.target.value)}
+              placeholder="Optional note for the auto-saved snapshot"
+              aria-label="Auto-save note"
+            />
+          </div>
+        ) : null}
+
+        {syncJob && (syncRunning || syncJob.status === 'failed' || syncJob.status === 'cancelled') ? (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 4 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8, fontSize: 13 }}>
+              <span>
+                <b>{phaseLabels[syncJob.phase] || syncJob.status}</b>
+                {syncJob.currentBot ? <span className="muted"> · Bot {syncJob.currentBot}</span> : null}
+              </span>
+              {syncJob.totalBots !== null ? (
+                <span className="mono muted">{syncJob.processedBots} / {syncJob.totalBots} bots{syncPct !== null ? ` (${syncPct}%)` : ''}</span>
+              ) : null}
+            </div>
+            {syncRunning ? (
+              <div className="bar" style={{ display: 'block' }}>
+                <i style={{ width: (syncPct !== null ? syncPct : 12) + '%' }} />
+              </div>
+            ) : null}
+            {syncJob.logs && syncJob.logs.length ? (
+              <details open={syncJob.status === 'failed'}>
+                <summary>Live logs ({syncJob.logs.length} lines)</summary>
+                <pre
+                  className="mono"
+                  style={{
+                    margin: '10px 0 0',
+                    padding: 10,
+                    maxHeight: 240,
+                    overflow: 'auto',
+                    background: 'var(--bg)',
+                    border: '1px solid var(--line)',
+                    borderRadius: 8,
+                    whiteSpace: 'pre-wrap',
+                    wordBreak: 'break-word',
+                  }}
+                >
+                  {syncJob.logs.join('\n')}
+                </pre>
+              </details>
+            ) : null}
+          </div>
+        ) : null}
+      </section>
 
       <div
         className={'drop' + (over ? ' over' : '')}
