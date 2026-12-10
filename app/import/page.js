@@ -72,7 +72,12 @@ export default function ImportPage() {
       await sendJson('/api/sync', 'POST', { autoSave, note });
       await syncStatus.reload();
     } catch (e) {
-      setErr('Could not start fleet sync: ' + e.message);
+      await syncStatus.reload();
+      if (e && e.status === 409) {
+        setErr('A sync job is already running — showing live progress below.');
+      } else {
+        setErr('Could not start fleet sync: ' + e.message);
+      }
     } finally {
       setSyncStarting(false);
     }
