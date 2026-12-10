@@ -12,6 +12,7 @@ import {
   enqueueWorkerSync,
   getWorkerSyncStatus,
   isWorkerModeEnabled,
+  saveAutoSyncConfig,
 } from '@/lib/sync-queue';
 
 export const dynamic = 'force-dynamic';
@@ -40,6 +41,17 @@ export const POST = handle(async (req) => {
     return { ...startSync(opts), mode: 'ssh' };
   }
   return enqueueWorkerSync(opts);
+});
+
+export const PUT = handle(async (req) => {
+  const body = await req.json().catch(() => ({}));
+  if (!isWorkerModeEnabled() || useLocalSshMode()) {
+    const err = new Error('Auto-sync schedule is only available in worker mode.');
+    err.status = 400;
+    throw err;
+  }
+  await saveAutoSyncConfig(body || {});
+  return getWorkerSyncStatus();
 });
 
 export const PATCH = handle(async (req) => {

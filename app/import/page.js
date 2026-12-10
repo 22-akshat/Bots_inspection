@@ -20,6 +20,7 @@ export default function ImportPage() {
   const [err, setErr] = useState('');
   const [note, setNote] = useState('');
   const [autoSave, setAutoSave] = useState(false);
+  const [savingSchedule, setSavingSchedule] = useState(false);
   const [syncStarting, setSyncStarting] = useState(false);
   const [syncCancelling, setSyncCancelling] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -86,6 +87,19 @@ export default function ImportPage() {
       setErr('Could not cancel sync: ' + e.message);
     } finally {
       setSyncCancelling(false);
+    }
+  }
+
+  async function updateSchedule(patch) {
+    setSavingSchedule(true);
+    setErr('');
+    try {
+      await sendJson('/api/sync', 'PUT', patch);
+      await syncStatus.reload();
+    } catch (e) {
+      setErr('Could not update auto-sync schedule: ' + e.message);
+    } finally {
+      setSavingSchedule(false);
     }
   }
 
@@ -234,6 +248,37 @@ export default function ImportPage() {
               placeholder="Optional note for the auto-saved snapshot"
               aria-label="Auto-save note"
             />
+          </div>
+        ) : null}
+
+        {syncData && syncData.configured && syncData.mode === 'worker' && syncData.autoSync ? (
+          <div className="tools" style={{ gap: 10, paddingTop: 4, borderTop: '1px solid var(--line)' }}>
+            <label>
+              <input
+                type="checkbox"
+                checked={Boolean(syncData.autoSync.enabled)}
+                disabled={savingSchedule}
+                onChange={(e) => updateSchedule({ enabled: e.target.checked })}
+              />
+              Auto-sync every
+            </label>
+            <select
+              value={String(syncData.autoSync.intervalHours || 3)}
+              disabled={savingSchedule || !syncData.autoSync.enabled}
+              onChange={(e) => updateSchedule({ intervalHours: Number(e.target.value) })}
+              aria-label="Auto-sync interval"
+            >
+              {[1, 3, 6, 12, 24].map((h) => (
+                <option key={h} value={String(h)}>{h} {h === 1 ? 'hour' : 'hours'}</option>
+              ))}
+            </select>
+            <span className="muted" style={{ fontSize: 12 }}>
+              {syncData.autoSync.enabled
+                ? (syncData.nextAutoSyncAt && Date.parse(syncData.nextAutoSyncAt) <= Date.now()
+                    ? (syncData.workerOnline ? 'Due now — starting on next poll' : 'Due now — runs automatically when worker is online')
+                    : `Next auto-save around ${fmtDate(syncData.nextAutoSyncAt)}`)
+                : 'Auto-sync paused'}
+            </span>
           </div>
         ) : null}
 

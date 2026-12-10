@@ -61,7 +61,7 @@ set "TMPDIR=%TEMP%\fleet-bat-%RANDOM%%RANDOM%"
 mkdir "%TMPDIR%" 2>nul
 set "POLLFILE=%TMPDIR%\poll.txt"
 
-curl.exe -s -X POST -H "Authorization: Bearer %TOKEN%" "%URL%/api/sync/worker?action=poll&format=text&workerName=%WORKER_NAME%" > "%POLLFILE%" 2>nul
+curl.exe -s --connect-timeout 10 --max-time 20 -X POST -H "Authorization: Bearer %TOKEN%" "%URL%/api/sync/worker?action=poll&format=text&workerName=%WORKER_NAME%" > "%POLLFILE%" 2>nul
 if errorlevel 1 (
   echo [worker] Poll connection error, retrying...
   rmdir /s /q "%TMPDIR%" 2>nul
