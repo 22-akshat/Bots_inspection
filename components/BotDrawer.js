@@ -268,25 +268,41 @@ function OverallFwFleetBar({ segments, totalBots, botType }) {
 
 function ConfigDistChart({ metric, botType }) {
   const [tip, setTip] = useState(null);
-  const badgeTone = metric.status === 'ok' ? 'ok' : (metric.status === 'differs' ? 'warn' : 'unk');
-  const badgeIcon = metric.status === 'ok' ? '✓' : (metric.status === 'differs' ? '⚠' : '—');
+  const badgeTone = metric.status === 'ok'
+    ? 'ok'
+    : (metric.status === 'bad' ? 'bad' : (metric.status === 'differs' || metric.status === 'not_reported' ? 'warn' : 'unk'));
+  const badgeIcon = metric.status === 'ok'
+    ? '✓'
+    : (metric.status === 'bad' ? '✕' : (metric.status === 'differs' ? '⚠' : (metric.status === 'not_reported' ? '?' : '—')));
   const badgeText = metric.status === 'ok'
-    ? 'Matches mode'
-    : (metric.status === 'differs' ? `Differs (mode: ${metric.modeValue})` : 'missing');
+    ? (metric.expectedValue !== null && metric.expectedValue !== undefined
+      ? `Matches (${metric.expectedValue})`
+      : 'Matches mode')
+    : (metric.status === 'bad'
+      ? `Differs (exp: ${metric.expectedValue})`
+      : (metric.status === 'differs'
+        ? `Differs (mode: ${metric.modeValue})`
+        : (metric.status === 'not_reported' ? 'not reported' : 'missing')));
+
+  const dotColorForStatus = (st) => {
+    if (st === 'ok') return 'var(--ok)';
+    if (st === 'bad') return 'var(--crit)';
+    if (st === 'differs' || st === 'not_reported') return 'var(--warn)';
+    return 'var(--unk)';
+  };
 
   return (
-    <div className={`bd-dist-card${metric.status === 'differs' ? ' is-diff' : ''}`}>
+    <div className={`bd-dist-card${metric.status === 'differs' || metric.status === 'bad' ? ' is-diff' : ''}`}>
       <div className="bd-dist-head">
         <span className="bd-dist-label mono">{metric.label}</span>
         <ToneBadge tone={badgeTone} icon={badgeIcon}>{badgeText}</ToneBadge>
       </div>
       <div className="bd-dist-bars">
         {metric.bars.map((b) => {
-          const dotColor = b.isThisBot
-            ? (metric.status === 'ok' ? 'var(--ok)' : (metric.status === 'differs' ? 'var(--warn)' : 'var(--unk)'))
-            : null;
+          const botColor = dotColorForStatus(metric.status);
+          const dotColor = b.isThisBot ? botColor : null;
           const fillColor = b.isThisBot
-            ? (metric.status === 'ok' ? 'var(--ok)' : (metric.status === 'differs' ? 'var(--warn)' : 'var(--unk)'))
+            ? botColor
             : (b.isMode ? 'var(--accent)' : 'var(--soft)');
           const tipText = `${metric.label} = ${b.value}: ${b.count}/${metric.totalPeers} ${botType} bots (${Math.round(b.pctOfFleet)}%)${b.isThisBot ? ' — This bot' : ''}`;
 
@@ -845,8 +861,8 @@ export function BotDetailDrawer({
   );
 
   const configMetrics = useMemo(
-    () => (bot && !bot.no_live_data ? buildConfigDistributions(bot, reachableSameType, fwBaselineCtx) : []),
-    [bot, reachableSameType, fwBaselineCtx]
+    () => (bot && !bot.no_live_data ? buildConfigDistributions(bot, reachableSameType, fwBaselineCtx, baselines?.expected_by_type) : []),
+    [bot, reachableSameType, fwBaselineCtx, baselines?.expected_by_type]
   );
 
   const lidarSensors = useMemo(
@@ -904,13 +920,14 @@ export function BotDetailDrawer({
 
   const nonMatchingFw = fwStats.items.filter((it) => it.result !== 'match');
 
-  const cfgDiffers = configMetrics.filter((m) => m.status === 'differs');
-  const cfgMissing = configMetrics.filter((m) => m.status === 'missing');
+  const cfgDiffers = configMetrics.filter((m) => m.status === 'differs' || m.status === 'bad');
+  const cfgMissing = configMetrics.filter((m) => m.status === 'missing' || m.status === 'not_reported');
+  const cfgHasBad = configMetrics.some((m) => m.status === 'bad');
   const cfgTakeaway = configMetrics.length === 0
     ? 'No tracked config fields available.'
     : cfgDiffers.length === 0 && cfgMissing.length === 0
-      ? `All ${configMetrics.length} tracked config values match the most common ${bot.type} values.`
-      : `${cfgDiffers.length} of ${configMetrics.length} config values differ from the ${bot.type} mode${cfgMissing.length ? ` (${cfgMissing.length} missing)` : ''}.`;
+      ? `All ${configMetrics.length} tracked config values match expected / ${bot.type} mode.`
+      : `${cfgDiffers.length} of ${configMetrics.length} config values differ${cfgMissing.length ? ` (${cfgMissing.length} not reported)` : ''}.`;
 
   const lidarDiffSensors = lidarSensors.filter((s) => s.anyDiffers);
   const lidarTakeaway = lidarSensors.every((s) => !s.hasAnyValue)
@@ -1254,8 +1271,10 @@ export function BotDetailDrawer({
                 takeaway={cfgTakeaway}
                 badgeNode={
                   cfgDiffers.length > 0
-                    ? <ToneBadge tone="warn" icon="⚠">{cfgDiffers.length} differ</ToneBadge>
-                    : <ToneBadge tone="ok" icon="✓">Matches mode</ToneBadge>
+                    ? <ToneBadge tone={cfgHasBad ? 'bad' : 'warn'} icon={cfgHasBad ? '✕' : '⚠'}>{cfgDiffers.length} differ</ToneBadge>
+                    : (cfgMissing.length > 0
+                      ? <ToneBadge tone="warn" icon="?">{cfgMissing.length} not rep</ToneBadge>
+                      : <ToneBadge tone="ok" icon="✓">Matches</ToneBadge>)
                 }
                 defaultOpen
               >

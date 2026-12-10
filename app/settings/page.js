@@ -113,6 +113,8 @@ export default function Settings() {
     timeTol: '60',
     diskPct: '85',
     ramPct: '85',
+    camRecheckPos: '700',
+    camRecheckThresh: '25',
   });
 
   // Firmware table controls
@@ -186,8 +188,10 @@ export default function Settings() {
       timeTol: String(activeCfg.time?.toleranceSec ?? 60),
       diskPct: String(activeCfg.thresholds?.diskPct ?? 85),
       ramPct: String(activeCfg.thresholds?.ramPct ?? 85),
+      camRecheckPos: String(activeCfg.cameraRecheck?.position ?? '700'),
+      camRecheckThresh: String(activeCfg.cameraRecheck?.threshold ?? '25'),
     });
-  }, [editTab, currentBaseline?.id, activeCfg?.speed?.primary, activeCfg?.speed?.tolerance, activeCfg?.time?.toleranceSec, activeCfg?.thresholds?.diskPct, activeCfg?.thresholds?.ramPct]);
+  }, [editTab, currentBaseline?.id, activeCfg?.speed?.primary, activeCfg?.speed?.tolerance, activeCfg?.time?.toleranceSec, activeCfg?.thresholds?.diskPct, activeCfg?.thresholds?.ramPct, activeCfg?.cameraRecheck?.position, activeCfg?.cameraRecheck?.threshold]);
 
   useEffect(() => {
     if (!s.data) return;
@@ -519,7 +523,9 @@ export default function Settings() {
   const diskErr = validateNumberStr(drafts.diskPct, { min: 1, max: 100, allowEmpty: false });
   const ramErr = validateNumberStr(drafts.ramPct, { min: 1, max: 100, allowEmpty: false });
   const plcIpErr = validateIpStr(activeCfg.plc.expectedIp);
-  const hasValidationErrors = Boolean(speedErr || tolErr || timeTolErr || diskErr || ramErr || plcIpErr);
+  const camPosErr = editTab === 'VTM' ? validateNumberStr(drafts.camRecheckPos, { min: 0, allowEmpty: false }) : null;
+  const camThreshErr = editTab === 'VTM' ? validateNumberStr(drafts.camRecheckThresh, { min: 0, allowEmpty: false }) : null;
+  const hasValidationErrors = Boolean(speedErr || tolErr || timeTolErr || diskErr || ramErr || plcIpErr || camPosErr || camThreshErr);
 
   const visibleExtras = (activeCfg.speed.extras || []).filter(
     (ex) => !ex.column || isColumnApplicableToType(ex.column, editTab, fwBaselineCtx)
@@ -1306,6 +1312,131 @@ export default function Settings() {
           </div>
         </div>
       </section>
+
+      {/* 2d-vtm. CAMERA RECHECK (VTM only) */}
+      {editTab === 'VTM' ? (
+        <section className="v2-card bs-card" aria-labelledby="bs-sec-camrecheck">
+          <div className="bs-card-head">
+            <h2 id="bs-sec-camrecheck" className="bs-card-title">Camera Recheck (VTM)</h2>
+            <p className="bs-card-desc">Expected camera recheck settings under system/nav/config for VTM bots.</p>
+          </div>
+          <div className="bs-card-body">
+            <div className="bs-field-grid">
+              <div className="bs-field">
+                <div className="bs-field-label-row">
+                  <label htmlFor="bs-cam-enable" className="bs-field-label">Enable camera recheck</label>
+                  <InfoTip text="fw.system.nav.config.enable_camera_recheck" />
+                </div>
+                <div className="bs-input-row">
+                  <select
+                    id="bs-cam-enable"
+                    value={String(activeCfg.cameraRecheck?.enable ?? '0')}
+                    onChange={(e) => setActiveCfg((p) => ({
+                      ...p,
+                      cameraRecheck: { ...(p.cameraRecheck || { position: '700', threshold: '25' }), enable: e.target.value },
+                    }))}
+                  >
+                    <option value="0">0 (Off — expected)</option>
+                    <option value="1">1 (On)</option>
+                  </select>
+                </div>
+                <FleetHint
+                  value={typSup?.cameraRecheck?.enable?.value}
+                  count={typSup?.cameraRecheck?.enable?.count || 0}
+                  total={typSup?.cameraRecheck?.enable?.total || 0}
+                  currentValue={String(activeCfg.cameraRecheck?.enable ?? '0')}
+                  onUse={(val) => setActiveCfg((p) => ({
+                    ...p,
+                    cameraRecheck: { ...(p.cameraRecheck || { position: '700', threshold: '25' }), enable: val },
+                  }))}
+                />
+              </div>
+
+              <div className="bs-field">
+                <div className="bs-field-label-row">
+                  <label htmlFor="bs-cam-pos" className="bs-field-label">Camera recheck position</label>
+                  <InfoTip text="fw.system.nav.config.camera_recheck_position" />
+                </div>
+                <div className="bs-input-row">
+                  <input
+                    id="bs-cam-pos"
+                    type="number"
+                    min="0"
+                    className={`bs-num-input${camPosErr ? ' is-invalid' : ''}`}
+                    value={drafts.camRecheckPos}
+                    placeholder="700"
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setDrafts((d) => ({ ...d, camRecheckPos: val }));
+                      if (!validateNumberStr(val, { min: 0, allowEmpty: false })) {
+                        setActiveCfg((p) => ({
+                          ...p,
+                          cameraRecheck: { ...(p.cameraRecheck || { enable: '0', threshold: '25' }), position: val.trim() },
+                        }));
+                      }
+                    }}
+                  />
+                </div>
+                {camPosErr ? <div className="bs-err-msg">{camPosErr}</div> : null}
+                <FleetHint
+                  value={typSup?.cameraRecheck?.position?.value}
+                  count={typSup?.cameraRecheck?.position?.count || 0}
+                  total={typSup?.cameraRecheck?.position?.total || 0}
+                  currentValue={String(activeCfg.cameraRecheck?.position ?? '700')}
+                  onUse={(val) => {
+                    setDrafts((d) => ({ ...d, camRecheckPos: String(val) }));
+                    setActiveCfg((p) => ({
+                      ...p,
+                      cameraRecheck: { ...(p.cameraRecheck || { enable: '0', threshold: '25' }), position: String(val) },
+                    }));
+                  }}
+                />
+              </div>
+
+              <div className="bs-field">
+                <div className="bs-field-label-row">
+                  <label htmlFor="bs-cam-thresh" className="bs-field-label">Camera recheck threshold</label>
+                  <InfoTip text="fw.system.nav.config.camera_recheck_threshold" />
+                </div>
+                <div className="bs-input-row">
+                  <input
+                    id="bs-cam-thresh"
+                    type="number"
+                    min="0"
+                    className={`bs-num-input${camThreshErr ? ' is-invalid' : ''}`}
+                    value={drafts.camRecheckThresh}
+                    placeholder="25"
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setDrafts((d) => ({ ...d, camRecheckThresh: val }));
+                      if (!validateNumberStr(val, { min: 0, allowEmpty: false })) {
+                        setActiveCfg((p) => ({
+                          ...p,
+                          cameraRecheck: { ...(p.cameraRecheck || { enable: '0', position: '700' }), threshold: val.trim() },
+                        }));
+                      }
+                    }}
+                  />
+                </div>
+                {camThreshErr ? <div className="bs-err-msg">{camThreshErr}</div> : null}
+                <FleetHint
+                  value={typSup?.cameraRecheck?.threshold?.value}
+                  count={typSup?.cameraRecheck?.threshold?.count || 0}
+                  total={typSup?.cameraRecheck?.threshold?.total || 0}
+                  currentValue={String(activeCfg.cameraRecheck?.threshold ?? '25')}
+                  onUse={(val) => {
+                    setDrafts((d) => ({ ...d, camRecheckThresh: String(val) }));
+                    setActiveCfg((p) => ({
+                      ...p,
+                      cameraRecheck: { ...(p.cameraRecheck || { enable: '0', position: '700' }), threshold: String(val) },
+                    }));
+                  }}
+                />
+              </div>
+            </div>
+          </div>
+        </section>
+      ) : null}
 
       {/* 2e. ADVANCED (collapsed by default) */}
       <details className="v2-card bs-card bs-advanced">

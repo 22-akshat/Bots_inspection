@@ -428,6 +428,7 @@ function TimeCard({ time, activeChartIds, onSelectDrift, onSelectNtp }) {
 }
 
 function CameraRecheckCard({ camRecheck, activeChartIds, onSelectRecheck }) {
+  const exp = camRecheck.expected || { enable: '0', position: '700', threshold: '25' };
   const enDiff = camRecheck.missingAll ? 0 : (camRecheck.enabled?.diffCount || 0);
   const posDiff = camRecheck.missingAll ? 0 : (camRecheck.position?.diffCount || 0);
   const threshDiff = camRecheck.missingAll ? 0 : (camRecheck.threshold?.diffCount || 0);
@@ -445,7 +446,7 @@ function CameraRecheckCard({ camRecheck, activeChartIds, onSelectRecheck }) {
   return (
     <CardShell
       title="Camera recheck"
-      subtitle="enable (0/1), position (700), threshold (25)"
+      subtitle={`enable (${exp.enable}), position (${exp.position}), threshold (${exp.threshold})`}
       badgeText={badgeText}
       badgeTone={badgeTone}
     >
@@ -455,7 +456,7 @@ function CameraRecheckCard({ camRecheck, activeChartIds, onSelectRecheck }) {
         <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
           <div>
             <div className="muted" style={{ fontSize: 10.5, fontWeight: 700, marginBottom: 2 }}>
-              enable_camera_recheck (exp 0)
+              enable_camera_recheck (exp {exp.enable})
             </div>
             <BarRows
               items={camRecheck.enabled.items}
@@ -466,7 +467,7 @@ function CameraRecheckCard({ camRecheck, activeChartIds, onSelectRecheck }) {
           <div className="sum-two-hist">
             <div>
               <div className="muted" style={{ fontSize: 10.5, fontWeight: 700, marginBottom: 2, display: 'flex', justifyContent: 'space-between', gap: 4 }}>
-                <span>position (700)</span>
+                <span>position ({exp.position})</span>
                 <span className={`v2-badge ${posDiff ? 'b-bad' : 'b-ok'}`} style={{ padding: '0 4px', fontSize: 9.5 }}>{posDiff} diff</span>
               </div>
               {camRecheck.position.missingAll ? (
@@ -481,7 +482,7 @@ function CameraRecheckCard({ camRecheck, activeChartIds, onSelectRecheck }) {
             </div>
             <div>
               <div className="muted" style={{ fontSize: 10.5, fontWeight: 700, marginBottom: 2, display: 'flex', justifyContent: 'space-between', gap: 4 }}>
-                <span>threshold (25)</span>
+                <span>threshold ({exp.threshold})</span>
                 <span className={`v2-badge ${threshDiff ? 'b-bad' : 'b-ok'}`} style={{ padding: '0 4px', fontSize: 9.5 }}>{threshDiff} diff</span>
               </div>
               {camRecheck.threshold.missingAll ? (

@@ -50,6 +50,7 @@ export default function FleetSnapshotLoader({ children }) {
           colLabels: exportCtx.colLabels,
           bots: exportCtx.bots,
           baselines: settings.data.baselines,
+          selectedBaseline: exportCtx.selectedBaseline || null,
           diff,
           getCellText: exportCtx.getCellText,
         });

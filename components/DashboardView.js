@@ -699,11 +699,17 @@ export default function DashboardView({
       if (bot.no_live_data) return badge('— n/a', 'b-unk');
       const clean = cleanFieldValue(val);
       if (clean === null) return badge('? not reported', 'b-warn', 'Value missing/empty in import');
-      const expectedNum = col === CAM_RECHECK_KEY ? 0 : (col === CAM_RECHECK_POS_KEY ? 700 : 25);
+      const vtmCamExp = fleet.baselines?.expected_by_type?.VTM?.cameraRecheck || { enable: '0', position: '700', threshold: '25' };
+      const expectedRaw = col === CAM_RECHECK_KEY
+        ? vtmCamExp.enable
+        : (col === CAM_RECHECK_POS_KEY ? vtmCamExp.position : vtmCamExp.threshold);
       const numVal = Number(clean);
-      const matches = Number.isFinite(numVal) && numVal === expectedNum;
-      if (!matches) return badge(`✕ ${clean}`, 'b-bad', `Expected: ${expectedNum}`);
-      return badge(`✓ ${clean}`, 'b-ok', `Expected: ${expectedNum}`);
+      const expectedNum = Number(expectedRaw);
+      const matches = Number.isFinite(numVal) && Number.isFinite(expectedNum)
+        ? numVal === expectedNum
+        : clean === String(expectedRaw);
+      if (!matches) return badge(`✕ ${clean}`, 'b-bad', `Expected: ${expectedRaw}`);
+      return badge(`✓ ${clean}`, 'b-ok', `Expected: ${expectedRaw}`);
     }
     if (val === null || val === undefined || val === '') return <span style={{ color: 'var(--soft)' }}>—</span>;
     return <span className="mono">{String(val)}</span>;
@@ -784,6 +790,7 @@ export default function DashboardView({
                 colLabels: Object.fromEntries(visibleCols.map((c) => [c, colHeaderLabel(c)])),
                 bots: sortedBots,
                 getCellText: getCellValue,
+                selectedBaseline,
               })}
             >
               Excel
