@@ -305,10 +305,18 @@ input[type="password"],input[type="number"]{font:inherit;font-size:12.5px;paddin
 .v2-card th:hover{color:var(--fg)}
 .v2-card th.sticky-col,.v2-card td.sticky-col{position:sticky;left:0;z-index:3;min-width:84px;width:84px;background:var(--sticky-bg);background-clip:padding-box;border-right:2px solid var(--border-strong);box-shadow:4px 0 8px -3px rgba(15,23,42,.14)}
 .v2-card th.sticky-col{z-index:5;background:var(--surface-2)}
+.v2-card th.sticky-col-1,.v2-card td.sticky-col-1{position:sticky;left:0;z-index:3;min-width:120px;width:120px;max-width:120px;overflow:hidden;text-overflow:ellipsis;background:var(--sticky-bg);background-clip:padding-box}
+.v2-card th.sticky-col-1{z-index:5;background:var(--surface-2)}
+.v2-card th.sticky-col-2,.v2-card td.sticky-col-2{position:sticky;left:120px;z-index:3;min-width:58px;width:58px;max-width:58px;background:var(--sticky-bg);background-clip:padding-box;border-right:2px solid var(--border-strong);box-shadow:4px 0 8px -3px rgba(15,23,42,.14)}
+.v2-card th.sticky-col-2{z-index:5;background:var(--surface-2)}
 .v2-card tbody tr{cursor:pointer}
 .v2-card tbody tr:nth-child(even) td{background:color-mix(in srgb,var(--surface-2) 45%,transparent)}
-.v2-card tbody tr:nth-child(even) td.sticky-col{background:var(--sticky-bg)}
-.v2-card tbody tr:hover td,.v2-card tbody tr:hover td.sticky-col{background:var(--row-hover)}
+.v2-card tbody tr:nth-child(even) td.sticky-col,.v2-card tbody tr:nth-child(even) td.sticky-col-1,.v2-card tbody tr:nth-child(even) td.sticky-col-2{background:var(--sticky-bg)}
+.v2-card tbody tr:hover td,.v2-card tbody tr:hover td.sticky-col,.v2-card tbody tr:hover td.sticky-col-1,.v2-card tbody tr:hover td.sticky-col-2{background:var(--row-hover)}
+.v2-card th.col-spotlight-th{background:color-mix(in srgb,var(--warn) 16%,var(--surface-2));color:var(--fg);border-bottom:2px solid var(--accent)}
+.v2-card td.col-spotlight-td{background:color-mix(in srgb,var(--warn) 7%,var(--panel))}
+.v2-card tbody tr:nth-child(even) td.col-spotlight-td{background:color-mix(in srgb,var(--warn) 11%,var(--surface-2))}
+.v2-card tbody tr:hover td.col-spotlight-td{background:color-mix(in srgb,var(--warn) 16%,var(--row-hover))}
 .v2-card td.cell-wrap{white-space:normal;min-width:240px}
 .v2-card td.trunc{max-width:280px;overflow:hidden;text-overflow:ellipsis}
 .v2-mini-table{width:100%;border-collapse:collapse;font-size:12px}
@@ -805,7 +813,8 @@ input[type="password"],input[type="number"]{font:inherit;font-size:12.5px;paddin
 .sum-donut-wrap{display:flex;align-items:center;gap:16px;flex-wrap:wrap;padding:12px}
 .sum-donut-legend{flex:1;min-width:150px;display:flex;flex-direction:column;gap:6px}
 .sum-legend-item{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:5px 8px;border-radius:6px;border:1px solid var(--line);background:var(--bg);text-decoration:none;color:var(--fg);font-size:12.5px}
-.sum-legend-item:hover{border-color:var(--accent)}
+.sum-legend-item:hover,.sum-legend-item.selected{border-color:var(--accent)}
+.sum-legend-item.selected{outline:2px solid var(--accent);outline-offset:-1px}
 .sum-legend-dot{width:10px;height:10px;border-radius:999px;flex-shrink:0}
 
 .sum-attn-row{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 12px;border-bottom:1px solid var(--line);cursor:pointer;text-align:left;background:transparent;border-left:0;border-right:0;border-top:0;width:100%;color:var(--fg);font:inherit}
@@ -814,6 +823,7 @@ input[type="password"],input[type="number"]{font:inherit;font-size:12.5px;paddin
 
 .bots-nav-strip{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
 .bots-filter-chip{display:inline-flex;align-items:center;gap:6px;padding:3px 9px;border-radius:999px;border:1px solid var(--border-strong);background:var(--surface-2);color:var(--fg);font-size:12px;font-weight:600}
+.bots-filter-chip.spotlight-chip{background:color-mix(in srgb,var(--warn) 12%,var(--surface-2));border-color:var(--accent)}
 .bots-filter-chip button{border:0;background:transparent;color:var(--muted);padding:0 2px;font-weight:700;cursor:pointer;line-height:1}
 .bots-filter-chip button:hover{color:var(--crit)}
 
@@ -840,6 +850,7 @@ input[type="password"],input[type="number"]{font:inherit;font-size:12.5px;paddin
 .sum-stat-pills{display:flex;flex-wrap:wrap;gap:5px}
 .sum-mini-pill{display:inline-flex;align-items:center;gap:5px;padding:3px 7px;border-radius:5px;border:1px solid var(--line);background:var(--bg);color:var(--fg);font:inherit;font-size:11px;cursor:pointer}
 .sum-mini-pill:hover{border-color:var(--accent)}
+.sum-mini-pill.selected{outline:2px solid var(--accent);outline-offset:1px}
 .sum-mini-pill.tone-ok{border-color:var(--ok-bd);background:var(--ok-bg);color:var(--ok)}
 .sum-mini-pill.tone-crit{border-color:var(--crit-bd);background:var(--crit-bg);color:var(--crit)}
 .sum-mini-pill.tone-warn{border-color:var(--warn-bd);background:var(--warn-bg);color:var(--warn)}

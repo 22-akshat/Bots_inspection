@@ -2,17 +2,21 @@
 import { useMemo } from 'react';
 import {
   CAM_DIST_KEY,
+  CAM_RECHECK_KEY,
+  CAM_RECHECK_POS_KEY,
+  CAM_RECHECK_THRESH_KEY,
   NOT_REPORTED,
   OBS_ERROR_KEY,
   buildTypeSummary,
   cleanFieldValue,
   driftBucket,
+  lidarKeysFor,
   lidarTupleForBot,
   numFieldValue,
   parseDiskRootPct,
   pctBucket,
 } from '@/lib/summary-metrics';
-import { HTM_SPEED_COL, VTM_SPEED_COL } from '@/lib/constants';
+import { FW_VERSIONS_PREFIX, HTM_SPEED_COL, VTM_SPEED_COL } from '@/lib/constants';
 
 function toneFill(tone) {
   if (tone === 'ok') return 'f-ok';
@@ -56,12 +60,12 @@ function MissingDataNotice({ keys }) {
   );
 }
 
-function BarRows({ items, activeKey = null, onClickItem }) {
+function BarRows({ items, activeKey = null, isItemSelected = null, onClickItem }) {
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
       {items.map((it) => {
         const k = it.key ?? it.value ?? it.group ?? it.label;
-        const selected = activeKey !== null && activeKey === k;
+        const selected = isItemSelected ? isItemSelected(it) : (activeKey !== null && activeKey === k);
         return (
           <button
             key={k}
@@ -129,7 +133,7 @@ function VdaVerticalCard({ vda, typeFilter, activeVda, onSelectVda }) {
   );
 }
 
-function FwCard({ fw, onSelectStatus, onSelectComp }) {
+function FwCard({ fw, activeChartIds, onSelectStatus, onSelectComp }) {
   const badgeText = fw.wrong > 0 ? `${fw.wrong} wrong` : (fw.unknown > 0 ? `${fw.unknown} unk` : 'all match');
   const badgeTone = fw.wrong > 0 ? 'b-bad' : (fw.unknown > 0 ? 'b-warn' : 'b-ok');
   return (
@@ -140,15 +144,15 @@ function FwCard({ fw, onSelectStatus, onSelectComp }) {
       badgeTone={badgeTone}
     >
       <div className="sum-stat-pills">
-        <button type="button" className="sum-mini-pill tone-ok" onClick={() => onSelectStatus('match')}>
+        <button type="button" className={`sum-mini-pill tone-ok${activeChartIds.has('fw-match') ? ' selected' : ''}`} onClick={() => onSelectStatus('match')}>
           <span>Match</span>
           <strong>{fw.match}</strong>
         </button>
-        <button type="button" className="sum-mini-pill tone-crit" onClick={() => onSelectStatus('differs')}>
+        <button type="button" className={`sum-mini-pill tone-crit${activeChartIds.has('fw-differs') ? ' selected' : ''}`} onClick={() => onSelectStatus('differs')}>
           <span>Wrong</span>
           <strong>{fw.wrong}</strong>
         </button>
-        <button type="button" className="sum-mini-pill tone-warn" onClick={() => onSelectStatus('unknown')}>
+        <button type="button" className={`sum-mini-pill tone-warn${activeChartIds.has('fw-unknown') ? ' selected' : ''}`} onClick={() => onSelectStatus('unknown')}>
           <span>Unk</span>
           <strong>{fw.unknown}</strong>
         </button>
@@ -162,7 +166,7 @@ function FwCard({ fw, onSelectStatus, onSelectComp }) {
             <button
               key={c.component}
               type="button"
-              className="v2-bar-row sum-bar-row clickable"
+              className={`v2-bar-row sum-bar-row clickable${activeChartIds.has(`fwComp-${c.component}`) ? ' selected' : ''}`}
               onClick={() => onSelectComp(c.component)}
               title={`Expected: ${c.expected} — click to filter table`}
             >
@@ -177,7 +181,7 @@ function FwCard({ fw, onSelectStatus, onSelectComp }) {
   );
 }
 
-function LidarCard({ lidarList, onSelectLidar }) {
+function LidarCard({ lidarList, activeChartIds, onSelectLidar }) {
   const allMissing = lidarList.every((s) => s.missingAll);
   const diffTotal = lidarList.reduce((sum, s) => sum + (s.diff || 0), 0);
   return (
@@ -199,6 +203,7 @@ function LidarCard({ lidarList, onSelectLidar }) {
               ) : (
                 <BarRows
                   items={s.items}
+                  isItemSelected={(it) => activeChartIds.has(`lidar-${s.index}-${it.key}`)}
                   onClickItem={(it) => onSelectLidar(s.index, it.key, s.majority)}
                 />
               )}
@@ -210,7 +215,7 @@ function LidarCard({ lidarList, onSelectLidar }) {
   );
 }
 
-function MapCard({ map, onSelectMapGroup, onSelectNotUsual }) {
+function MapCard({ map, activeChartIds, onSelectMapGroup, onSelectNotUsual }) {
   return (
     <CardShell
       title="Bot Map"
@@ -225,7 +230,7 @@ function MapCard({ map, onSelectMapGroup, onSelectNotUsual }) {
           <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
             <button
               type="button"
-              className={`sum-mini-pill ${map.notUsual ? 'tone-crit' : 'tone-ok'}`}
+              className={`sum-mini-pill ${map.notUsual ? 'tone-crit' : 'tone-ok'}${activeChartIds.has('map-not-usual') ? ' selected' : ''}`}
               onClick={onSelectNotUsual}
               title="Click to filter bots whose map is not the usual MD5"
             >
@@ -235,6 +240,7 @@ function MapCard({ map, onSelectMapGroup, onSelectNotUsual }) {
           </div>
           <BarRows
             items={map.items.map((x) => ({ ...x, key: x.group, label: x.group }))}
+            isItemSelected={(it) => activeChartIds.has(`map-${it.group}`)}
             onClickItem={(it) => onSelectMapGroup(it.group)}
           />
         </>
@@ -243,7 +249,7 @@ function MapCard({ map, onSelectMapGroup, onSelectNotUsual }) {
   );
 }
 
-function DiscreteBarCard({ title, subtitle, summary, missingKeys, onSelectValue }) {
+function DiscreteBarCard({ title, subtitle, summary, missingKeys, keyPrefix, activeChartIds, onSelectValue }) {
   const diffCount = summary.missingAll ? 0 : summary.items.filter((x) => x.tone === 'crit').reduce((s, x) => s + x.count, 0);
   const nrCount = summary.missingAll ? 0 : summary.items.filter((x) => x.value === NOT_REPORTED).reduce((s, x) => s + x.count, 0);
   const badgeText = summary.missingAll ? 'No data' : (diffCount ? `${diffCount} differ` : (nrCount ? `${nrCount} not rep` : 'all match'));
@@ -255,14 +261,18 @@ function DiscreteBarCard({ title, subtitle, summary, missingKeys, onSelectValue 
         <MissingDataNotice keys={missingKeys} />
       ) : (
         <div style={{ maxHeight: 112, overflowY: 'auto' }}>
-          <BarRows items={summary.items} onClickItem={(it) => onSelectValue(it.value)} />
+          <BarRows
+            items={summary.items}
+            isItemSelected={(it) => activeChartIds.has(`${keyPrefix}-${it.value}`)}
+            onClickItem={(it) => onSelectValue(it.value)}
+          />
         </div>
       )}
     </CardShell>
   );
 }
 
-function DiskRamCard({ diskRam, onSelectDiskBucket, onSelectRamBucket }) {
+function DiskRamCard({ diskRam, activeChartIds, onSelectDiskBucket, onSelectRamBucket }) {
   const highTotal = diskRam.diskHigh + diskRam.ramHigh;
   return (
     <CardShell
@@ -279,7 +289,11 @@ function DiskRamCard({ diskRam, onSelectDiskBucket, onSelectRamBucket }) {
           {diskRam.missingDisk ? (
             <MissingDataNotice keys={['sys.disk_root']} />
           ) : (
-            <BarRows items={diskRam.disk} onClickItem={(it) => onSelectDiskBucket(it.key)} />
+            <BarRows
+              items={diskRam.disk}
+              isItemSelected={(it) => activeChartIds.has(`disk-${it.key}`)}
+              onClickItem={(it) => onSelectDiskBucket(it.key)}
+            />
           )}
         </div>
         <div>
@@ -289,7 +303,11 @@ function DiskRamCard({ diskRam, onSelectDiskBucket, onSelectRamBucket }) {
           {diskRam.missingRam ? (
             <MissingDataNotice keys={['sys.mem_used_pct']} />
           ) : (
-            <BarRows items={diskRam.ram} onClickItem={(it) => onSelectRamBucket(it.key)} />
+            <BarRows
+              items={diskRam.ram}
+              isItemSelected={(it) => activeChartIds.has(`ram-${it.key}`)}
+              onClickItem={(it) => onSelectRamBucket(it.key)}
+            />
           )}
         </div>
       </div>
@@ -297,7 +315,7 @@ function DiskRamCard({ diskRam, onSelectDiskBucket, onSelectRamBucket }) {
   );
 }
 
-function PlcDonutCard({ plc, onSelectPlc }) {
+function PlcDonutCard({ plc, activeChartIds, onSelectPlc }) {
   const total = Math.max(1, plc.total);
   const segs = [
     { key: 'yes', label: 'Yes', count: plc.yes, color: 'var(--ok)' },
@@ -350,7 +368,13 @@ function PlcDonutCard({ plc, onSelectPlc }) {
           </svg>
           <div className="sum-donut-legend" style={{ minWidth: 110, gap: 4 }}>
             {segs.map((s) => (
-              <button key={s.key} type="button" className="sum-legend-item" style={{ padding: '3px 7px', fontSize: 11.5 }} onClick={() => onSelectPlc(s.key)}>
+              <button
+                key={s.key}
+                type="button"
+                className={`sum-legend-item${activeChartIds.has(`plc-${s.key}`) ? ' selected' : ''}`}
+                style={{ padding: '3px 7px', fontSize: 11.5 }}
+                onClick={() => onSelectPlc(s.key)}
+              >
                 <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
                   <span className="sum-legend-dot" style={{ background: s.color }} />
                   <span>{s.label}</span>
@@ -365,7 +389,7 @@ function PlcDonutCard({ plc, onSelectPlc }) {
   );
 }
 
-function TimeCard({ time, onSelectDrift, onSelectNtp }) {
+function TimeCard({ time, activeChartIds, onSelectDrift, onSelectNtp }) {
   const highDrift = time.drift.find((d) => d.key === 'high')?.count || 0;
   const ntpNo = time.ntp.find((n) => n.key === 'no')?.count || 0;
   return (
@@ -379,10 +403,19 @@ function TimeCard({ time, onSelectDrift, onSelectNtp }) {
         <MissingDataNotice keys={time.missingKeys} />
       ) : (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-          <BarRows items={time.drift} onClickItem={(it) => onSelectDrift(it.key)} />
+          <BarRows
+            items={time.drift}
+            isItemSelected={(it) => activeChartIds.has(`drift-${it.key}`)}
+            onClickItem={(it) => onSelectDrift(it.key)}
+          />
           <div className="sum-stat-pills">
             {time.ntp.map((n) => (
-              <button key={n.key} type="button" className={`sum-mini-pill tone-${n.tone}`} onClick={() => onSelectNtp(n.key)}>
+              <button
+                key={n.key}
+                type="button"
+                className={`sum-mini-pill tone-${n.tone}${activeChartIds.has(`ntp-${n.key}`) ? ' selected' : ''}`}
+                onClick={() => onSelectNtp(n.key)}
+              >
                 <span>{n.label}</span>
                 <strong>{n.count}</strong>
               </button>
@@ -394,7 +427,7 @@ function TimeCard({ time, onSelectDrift, onSelectNtp }) {
   );
 }
 
-function CameraRecheckCard({ camRecheck, onSelectRecheck }) {
+function CameraRecheckCard({ camRecheck, activeChartIds, onSelectRecheck }) {
   return (
     <CardShell
       title="Enable camera recheck"
@@ -408,16 +441,28 @@ function CameraRecheckCard({ camRecheck, onSelectRecheck }) {
         <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
           <div>
             <div className="muted" style={{ fontSize: 10.5, fontWeight: 700, marginBottom: 2 }}>enable_camera_recheck</div>
-            <BarRows items={camRecheck.enabled.items} onClickItem={(it) => onSelectRecheck('enable', it.value)} />
+            <BarRows
+              items={camRecheck.enabled.items}
+              isItemSelected={(it) => activeChartIds.has(`recheck-enable-${it.value}`)}
+              onClickItem={(it) => onSelectRecheck('enable', it.value)}
+            />
           </div>
           <div className="sum-two-hist">
             <div>
               <div className="muted" style={{ fontSize: 10.5, fontWeight: 700, marginBottom: 2 }}>position (700)</div>
-              <BarRows items={camRecheck.position.items} onClickItem={(it) => onSelectRecheck('position', it.value)} />
+              <BarRows
+                items={camRecheck.position.items}
+                isItemSelected={(it) => activeChartIds.has(`recheck-position-${it.value}`)}
+                onClickItem={(it) => onSelectRecheck('position', it.value)}
+              />
             </div>
             <div>
               <div className="muted" style={{ fontSize: 10.5, fontWeight: 700, marginBottom: 2 }}>threshold (25)</div>
-              <BarRows items={camRecheck.threshold.items} onClickItem={(it) => onSelectRecheck('threshold', it.value)} />
+              <BarRows
+                items={camRecheck.threshold.items}
+                isItemSelected={(it) => activeChartIds.has(`recheck-threshold-${it.value}`)}
+                onClickItem={(it) => onSelectRecheck('threshold', it.value)}
+              />
             </div>
           </div>
         </div>
@@ -431,39 +476,61 @@ export default function FleetSummarySection({
   fleetBots,
   vdaDistRows,
   expectedByType,
+  summary = null,
   activeVda,
+  activeChartIds = new Set(),
   onSelectTableFilter,
 }) {
-  const s = useMemo(
-    () => buildTypeSummary(typeFilter, fleetBots, vdaDistRows, expectedByType),
-    [typeFilter, fleetBots, vdaDistRows, expectedByType]
+  const computed = useMemo(
+    () => summary || buildTypeSummary(typeFilter, fleetBots, vdaDistRows, expectedByType),
+    [summary, typeFilter, fleetBots, vdaDistRows, expectedByType]
   );
+  const s = computed;
 
   const speedCol = typeFilter === 'HTM' ? HTM_SPEED_COL : VTM_SPEED_COL;
+  const lidarSpotlightCols = useMemo(
+    () => (typeFilter === 'VTM' ? [...lidarKeysFor(0), ...lidarKeysFor(1)] : lidarKeysFor(0)),
+    [typeFilter]
+  );
 
   const emit = (patch) => onSelectTableFilter(patch);
 
   const vdaCard = (
     <VdaVerticalCard
       vda={s.vda}
-      deadCount={s.deadCount}
       typeFilter={typeFilter}
       activeVda={activeVda}
-      onSelectVda={(ver) => emit({ kind: 'vda', vda: ver })}
+      onSelectVda={(ver) => emit({
+        kind: 'vda',
+        group: 'vda',
+        key: `vda-${ver}`,
+        vda: ver,
+        filterText: `VDA = ${ver}`,
+        spotlightCols: ['vda_version'],
+      })}
     />
   );
 
   const fwCard = (
     <FwCard
       fw={s.fw}
-      deadCount={s.deadCount}
+      activeChartIds={activeChartIds}
       onSelectStatus={(st) => emit({
         kind: 'chart',
+        group: 'fw',
         key: `fw-${st}`,
-        label: `FW: ${st === 'match' ? 'on baseline' : st === 'differs' ? 'wrong' : 'unknown'}`,
+        filterText: `FW = ${st === 'match' ? 'on baseline' : st === 'differs' ? 'wrong' : 'unknown'}`,
+        spotlightCols: ['fw_differs'],
         predicate: (b) => !b.is_dead && (st === 'unknown' ? (b.fw_status !== 'match' && b.fw_status !== 'differs') : b.fw_status === st),
       })}
-      onSelectComp={(comp) => emit({ kind: 'fwComp', fwComp: comp })}
+      onSelectComp={(comp) => emit({
+        kind: 'fwComp',
+        group: 'fwComp',
+        key: `fwComp-${comp}`,
+        fwComp: comp,
+        filterText: `FW comp = ${comp}`,
+        spotlightCols: [`${FW_VERSIONS_PREFIX}${comp}`, 'fw_differs'],
+      })}
     />
   );
 
@@ -473,11 +540,14 @@ export default function FleetSummarySection({
       subtitle="forward_top_speed across reachable bots"
       summary={s.speed}
       missingKeys={[speedCol]}
-      deadCount={s.deadCount}
+      keyPrefix="speed"
+      activeChartIds={activeChartIds}
       onSelectValue={(val) => emit({
         kind: 'chart',
+        group: 'speed',
         key: `speed-${val}`,
-        label: `Speed: ${val === NOT_REPORTED ? NOT_REPORTED : `${val} m/s`}`,
+        filterText: `Speed = ${val === NOT_REPORTED ? NOT_REPORTED : `${val} m/s`}`,
+        spotlightCols: ['forward_top_speed'],
         predicate: (b) => !b.is_dead && (cleanFieldValue(b.raw_row?.[speedCol]) ?? NOT_REPORTED) === val,
       })}
     />
@@ -486,17 +556,21 @@ export default function FleetSummarySection({
   const diskRamCard = (
     <DiskRamCard
       diskRam={s.diskRam}
-      deadCount={s.deadCount}
+      activeChartIds={activeChartIds}
       onSelectDiskBucket={(bk) => emit({
         kind: 'chart',
+        group: 'disk',
         key: `disk-${bk}`,
-        label: `Disk: ${bk === NOT_REPORTED ? NOT_REPORTED : `${bk}%`}`,
+        filterText: `Disk = ${bk === NOT_REPORTED ? NOT_REPORTED : `${bk}%`}`,
+        spotlightCols: ['disk_use', 'ram_use'],
         predicate: (b) => !b.is_dead && pctBucket(parseDiskRootPct(b.raw_row?.['sys.disk_root'])) === bk,
       })}
       onSelectRamBucket={(bk) => emit({
         kind: 'chart',
+        group: 'ram',
         key: `ram-${bk}`,
-        label: `RAM: ${bk === NOT_REPORTED ? NOT_REPORTED : `${bk}%`}`,
+        filterText: `RAM = ${bk === NOT_REPORTED ? NOT_REPORTED : `${bk}%`}`,
+        spotlightCols: ['disk_use', 'ram_use'],
         predicate: (b) => !b.is_dead && pctBucket(numFieldValue(b.raw_row?.['sys.mem_used_pct'])) === bk,
       })}
     />
@@ -505,11 +579,13 @@ export default function FleetSummarySection({
   const plcCard = (
     <PlcDonutCard
       plc={s.plc}
-      deadCount={s.deadCount}
+      activeChartIds={activeChartIds}
       onSelectPlc={(key) => emit({
         kind: 'chart',
+        group: 'plc',
         key: `plc-${key}`,
-        label: `PLC: ${key === 'other' ? NOT_REPORTED : key}`,
+        filterText: `PLC = ${key === 'other' ? NOT_REPORTED : key}`,
+        spotlightCols: ['plc_status'],
         predicate: (b) => {
           if (b.is_dead) return false;
           const v = (cleanFieldValue(b.raw_row?.plc_configured) || '').toLowerCase();
@@ -524,17 +600,21 @@ export default function FleetSummarySection({
   const timeCard = (
     <TimeCard
       time={s.time}
-      deadCount={s.deadCount}
+      activeChartIds={activeChartIds}
       onSelectDrift={(bk) => emit({
         kind: 'chart',
+        group: 'drift',
         key: `drift-${bk}`,
-        label: `Clock drift: ${bk}`,
+        filterText: `Clock drift = ${bk}`,
+        spotlightCols: ['bot_time_local', 'time_drift_sec', 'ntp_synced'],
         predicate: (b) => !b.is_dead && driftBucket(numFieldValue(b.raw_row?.time_drift_sec)) === bk,
       })}
       onSelectNtp={(key) => emit({
         kind: 'chart',
+        group: 'ntp',
         key: `ntp-${key}`,
-        label: `NTP: ${key}`,
+        filterText: `NTP = ${key}`,
+        spotlightCols: ['bot_time_local', 'time_drift_sec', 'ntp_synced'],
         predicate: (b) => {
           if (b.is_dead) return false;
           const v = (cleanFieldValue(b.raw_row?.ntp_synced) || '').toLowerCase();
@@ -549,11 +629,13 @@ export default function FleetSummarySection({
   const lidarCard = (
     <LidarCard
       lidarList={s.lidar}
-      deadCount={s.deadCount}
+      activeChartIds={activeChartIds}
       onSelectLidar={(sensorIdx, kind, majority) => emit({
         kind: 'chart',
+        group: 'lidar',
         key: `lidar-${sensorIdx}-${kind}`,
-        label: `lidar[${sensorIdx}]: ${kind}`,
+        filterText: `lidar[${sensorIdx}] = ${kind}`,
+        spotlightCols: lidarSpotlightCols,
         predicate: (b) => {
           if (b.is_dead) return false;
           const t = lidarTupleForBot(b, sensorIdx);
@@ -583,17 +665,21 @@ export default function FleetSummarySection({
           {lidarCard}
           <MapCard
             map={s.map}
-            deadCount={s.deadCount}
+            activeChartIds={activeChartIds}
             onSelectMapGroup={(grp) => emit({
               kind: 'chart',
+              group: 'map',
               key: `map-${grp}`,
-              label: `Map group: ${grp}`,
+              filterText: `Map = ${grp}`,
+              spotlightCols: ['map_group', 'map_modified'],
               predicate: (b) => !b.is_dead && (cleanFieldValue(b.raw_row?.map_group) ?? NOT_REPORTED) === grp,
             })}
             onSelectNotUsual={() => emit({
               kind: 'chart',
+              group: 'map',
               key: 'map-not-usual',
-              label: 'Map: not the usual',
+              filterText: 'Map = not usual',
+              spotlightCols: ['map_group', 'map_modified'],
               predicate: (b) => !b.is_dead && Boolean(b.map_unusual),
             })}
           />
@@ -605,11 +691,14 @@ export default function FleetSummarySection({
             subtitle="obs_error_time distribution across reachable HTM bots"
             summary={s.obsError}
             missingKeys={[OBS_ERROR_KEY]}
-            deadCount={s.deadCount}
+            keyPrefix="obs"
+            activeChartIds={activeChartIds}
             onSelectValue={(val) => emit({
               kind: 'chart',
+              group: 'obs',
               key: `obs-${val}`,
-              label: `obs_error_time: ${val}`,
+              filterText: `obs_error_time = ${val}`,
+              spotlightCols: [OBS_ERROR_KEY],
               predicate: (b) => !b.is_dead && (cleanFieldValue(b.raw_row?.[OBS_ERROR_KEY]) ?? NOT_REPORTED) === val,
             })}
           />
@@ -628,26 +717,31 @@ export default function FleetSummarySection({
             subtitle="camera_to_back_pack_distance across reachable VTM bots"
             summary={s.camDist}
             missingKeys={[CAM_DIST_KEY]}
-            deadCount={s.deadCount}
+            keyPrefix="camdist"
+            activeChartIds={activeChartIds}
             onSelectValue={(val) => emit({
               kind: 'chart',
+              group: 'camdist',
               key: `camdist-${val}`,
-              label: `camera_to_back_pack_distance: ${val}`,
+              filterText: `camera_to_back_pack_distance = ${val}`,
+              spotlightCols: [CAM_DIST_KEY],
               predicate: (b) => !b.is_dead && (cleanFieldValue(b.raw_row?.[CAM_DIST_KEY]) ?? NOT_REPORTED) === val,
             })}
           />
           <CameraRecheckCard
             camRecheck={s.camRecheck}
-            deadCount={s.deadCount}
+            activeChartIds={activeChartIds}
             onSelectRecheck={(sub, val) => emit({
               kind: 'chart',
+              group: `recheck-${sub}`,
               key: `recheck-${sub}-${val}`,
-              label: `recheck ${sub}: ${val}`,
+              filterText: `recheck ${sub} = ${val}`,
+              spotlightCols: [CAM_RECHECK_KEY, CAM_RECHECK_POS_KEY, CAM_RECHECK_THRESH_KEY],
               predicate: (b) => {
                 if (b.is_dead) return false;
                 const k = sub === 'enable'
-                  ? 'fw.system.nav.config.enable_camera_recheck'
-                  : (sub === 'position' ? 'fw.system.nav.config.camera_recheck_position' : 'fw.system.nav.config.camera_recheck_threshold');
+                  ? CAM_RECHECK_KEY
+                  : (sub === 'position' ? CAM_RECHECK_POS_KEY : CAM_RECHECK_THRESH_KEY);
                 return (cleanFieldValue(b.raw_row?.[k]) ?? NOT_REPORTED) === val;
               },
             })}

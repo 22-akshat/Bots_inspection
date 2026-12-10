@@ -9,6 +9,16 @@ import { distributions } from '@/lib/analysis';
 import { FW_VERSIONS_PREFIX } from '@/lib/constants';
 import { DEFAULT_LOCAL_THRESHOLDS } from '@/lib/column-meta';
 import {
+  CAM_DIST_KEY,
+  CAM_RECHECK_KEY,
+  CAM_RECHECK_POS_KEY,
+  CAM_RECHECK_THRESH_KEY,
+  OBS_ERROR_KEY,
+  buildTypeSummary,
+  cleanFieldValue,
+  lidarKeysFor,
+} from '@/lib/summary-metrics';
+import {
   CHECK_META,
   DEFAULT_VISIBLE_COLUMNS,
   analyzeFleetV2,
@@ -24,6 +34,22 @@ const LS_DISK_KEY = 'bfc_disk_thresh_v2';
 const LS_RAM_KEY = 'bfc_ram_thresh_v2';
 const LS_THRESH_KEY = 'bfc_thresholds_v2';
 const LS_THRESH_PREFIX = 'bfc_thresholds_v2.';
+
+function ensurePinnedCols(cols) {
+  const seen = new Set(['id', 'type']);
+  const rest = [];
+  for (const c of cols || []) {
+    if (!seen.has(c)) {
+      seen.add(c);
+      rest.push(c);
+    }
+  }
+  return ['id', 'type', ...rest];
+}
+
+const LIDAR_AXES_LIST = ['rx', 'ry', 'rz', 'tx', 'ty', 'tz'];
+const LIDAR_0_KEYS = lidarKeysFor(0);
+const LIDAR_1_KEYS = lidarKeysFor(1);
 
 function badge(text, cls, title = '') {
   return <span className={`v2-badge ${cls}`} title={title || undefined}>{text}</span>;
@@ -103,7 +129,8 @@ export default function DashboardView({
   const [onlyFw, setOnlyFw] = useState(false);
   const [onlyAlerts, setOnlyAlerts] = useState(false);
   const [fwComp, setFwComp] = useState('');
-  const [chartFilter, setChartFilter] = useState(null);
+  const [chartFilters, setChartFilters] = useState([]);
+  const [focusColReq, setFocusColReq] = useState(null);
   const [activeTab, setActiveTab] = useState('all');
   const [showAllFwComps, setShowAllFwComps] = useState(false);
   const [onlyMismatches, setOnlyMismatches] = useState(false);
@@ -122,7 +149,8 @@ export default function DashboardView({
   const topScrollRef = useRef(null);
   const tableWrapRef = useRef(null);
   const tableRef = useRef(null);
-  const syncingRef = useRef(false);
+  const syncingRef = useRef(null);
+  const syncTimerRef = useRef(null);
   const dragRef = useRef(null);
 
   useEffect(() => {
@@ -142,7 +170,7 @@ export default function DashboardView({
         const saved = JSON.parse(localStorage.getItem(`${LS_COLS_PREFIX}${typ}`) || 'null');
         if (Array.isArray(saved) && saved.length) {
           const cleaned = saved.filter((c) => c !== 'bot_status');
-          if (cleaned.length) nextColsByType[typ] = cleaned.includes('id') ? cleaned : ['id', ...cleaned];
+          if (cleaned.length) nextColsByType[typ] = ensurePinnedCols(cleaned);
         }
       }
       setVisibleColsByType(nextColsByType);
@@ -229,15 +257,36 @@ export default function DashboardView({
     return map;
   }, [catalogForType]);
 
-  const visibleCols = useMemo(() => {
+  const baseVisibleCols = useMemo(() => {
     const raw = visibleColsByType[typeFilter] || DEFAULT_VISIBLE_COLUMNS;
-    const filtered = raw.filter((col) => col === 'id' || catalogForTypeMap.has(col));
-    if (!filtered.includes('id')) filtered.unshift('id');
-    return filtered;
+    const filtered = raw.filter((col) => col === 'id' || col === 'type' || catalogForTypeMap.has(col));
+    return ensurePinnedCols(filtered);
   }, [visibleColsByType, typeFilter, catalogForTypeMap]);
 
+  const spotlightCols = useMemo(() => {
+    const out = [];
+    const seen = new Set(['id', 'type']);
+    for (const f of chartFilters) {
+      for (const col of f.spotlightCols || []) {
+        if (!seen.has(col) && catalogForTypeMap.has(col)) {
+          seen.add(col);
+          out.push(col);
+        }
+      }
+    }
+    return out;
+  }, [chartFilters, catalogForTypeMap]);
+
+  const spotlightSet = useMemo(() => new Set(spotlightCols), [spotlightCols]);
+
+  const visibleCols = useMemo(() => {
+    if (spotlightCols.length === 0) return baseVisibleCols;
+    const rest = baseVisibleCols.filter((c) => c !== 'id' && c !== 'type' && !spotlightSet.has(c));
+    return ['id', 'type', ...spotlightCols, ...rest];
+  }, [baseVisibleCols, spotlightCols, spotlightSet]);
+
   const defaultColsForType = useMemo(
-    () => DEFAULT_VISIBLE_COLUMNS.filter((col) => col === 'id' || catalogForTypeMap.has(col)),
+    () => ensurePinnedCols(DEFAULT_VISIBLE_COLUMNS.filter((col) => col === 'id' || col === 'type' || catalogForTypeMap.has(col))),
     [catalogForTypeMap]
   );
 
@@ -278,26 +327,62 @@ export default function DashboardView({
     [model, baselines, extraColumns]
   );
 
+  const typeSummary = useMemo(
+    () => buildTypeSummary(typeFilter, fleet.bots, dist?.vda?.[typeFilter] || [], fleet.baselines?.expected_by_type),
+    [typeFilter, fleet.bots, dist, fleet.baselines?.expected_by_type]
+  );
+
+  const lidarExpectedAxes = useMemo(() => {
+    const parseAxes = (tupleStr) => (tupleStr ? tupleStr.split(',').map((s) => s.trim()) : null);
+    return {
+      0: parseAxes(typeSummary.lidar?.[0]?.majority),
+      1: parseAxes(typeSummary.lidar?.[1]?.majority),
+    };
+  }, [typeSummary.lidar]);
+
+  const activeChartIds = useMemo(() => new Set(chartFilters.map((f) => f.key)), [chartFilters]);
+
   function handleSelectType(nextType) {
     setTypeFilter(nextType);
     setFwComp('');
-    setChartFilter(null);
+    setChartFilters([]);
+    setFocusColReq(null);
+  }
+
+  function removeChartFilter(target) {
+    setChartFilters((prev) => prev.filter((f) => f.key !== target.key));
+    if (target.kind === 'vda') setVdaFilter('all');
+    if (target.kind === 'fwComp') setFwComp('');
   }
 
   function handleSelectTableFilter(patch) {
     if (!patch) return;
-    if (patch.kind === 'vda') {
-      setVdaFilter((prev) => (prev === patch.vda ? 'all' : patch.vda));
-      setActiveTab('all');
-    } else if (patch.kind === 'fwComp') {
-      setFwComp((prev) => (prev === patch.fwComp ? '' : patch.fwComp));
-      setActiveTab('all');
-    } else if (patch.kind === 'chart') {
-      setChartFilter((prev) => (prev && prev.key === patch.key ? null : patch));
-      setActiveTab('all');
+    const alreadyActive = chartFilters.some((f) => f.key === patch.key);
+    if (alreadyActive) {
+      removeChartFilter(patch);
+      return;
     }
+
+    setChartFilters((prev) => {
+      const idx = prev.findIndex((f) => f.group === patch.group);
+      if (idx >= 0) {
+        const next = [...prev];
+        next[idx] = patch;
+        return next;
+      }
+      return [...prev, patch];
+    });
+
+    if (patch.kind === 'vda') setVdaFilter(patch.vda);
+    if (patch.kind === 'fwComp') setFwComp(patch.fwComp);
+    setActiveTab('all');
+
     if (tableCardRef.current) {
       tableCardRef.current.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+    const firstFocusCol = (patch.spotlightCols || []).find((c) => catalogForTypeMap.has(c)) || null;
+    if (firstFocusCol) {
+      setFocusColReq({ col: firstFocusCol, nonce: Date.now() });
     }
   }
 
@@ -322,7 +407,9 @@ export default function DashboardView({
   const filteredBots = useMemo(() => {
     const q = search.trim().toLowerCase();
     return scopedBots.filter((b) => {
-      if (chartFilter && chartFilter.predicate && !chartFilter.predicate(b)) return false;
+      for (const cf of chartFilters) {
+        if (cf.predicate && !cf.predicate(b)) return false;
+      }
       if (onlyAlerts && b.alert_count === 0) return false;
       if (onlyFw && b.fw_diff_count === 0) return false;
       if (onlyVda && !b.vda_unusual) return false;
@@ -330,18 +417,21 @@ export default function DashboardView({
       if (q && !b.id.toLowerCase().includes(q) && !b.ip.toLowerCase().includes(q)) return false;
       return true;
     });
-  }, [scopedBots, search, chartFilter, onlyAlerts, onlyFw, onlyVda, fwComp]);
+  }, [scopedBots, search, chartFilters, onlyAlerts, onlyFw, onlyVda, fwComp]);
 
   const complianceBots = useMemo(() => {
     const q = search.trim().toLowerCase();
     return scopedBots.filter((b) => {
-      if (chartFilter && chartFilter.predicate && !chartFilter.predicate(b)) return false;
+      for (const cf of chartFilters) {
+        if (cf.predicate && !cf.predicate(b)) return false;
+      }
+      if (fwComp && !b.fw_diff_components.includes(fwComp)) return false;
       if (onlyMismatches && !b.hasMismatch) return false;
       if (failCheckFilter && b.checks?.[failCheckFilter]?.status !== 'mismatch') return false;
       if (q && !b.id.toLowerCase().includes(q) && !b.ip.toLowerCase().includes(q)) return false;
       return true;
     });
-  }, [scopedBots, chartFilter, onlyMismatches, failCheckFilter, search]);
+  }, [scopedBots, chartFilters, fwComp, onlyMismatches, failCheckFilter, search]);
 
   const sortedBots = useMemo(
     () => [...filteredBots].sort((a, b) => compareSortVal(getCellValue(a, sort.col), getCellValue(b, sort.col), sort.col, sort.dir)),
@@ -373,15 +463,39 @@ export default function DashboardView({
     if (tbl && topInner) topInner.style.width = `${tbl.scrollWidth}px`;
   }, [sortedBots, visibleCols, activeTab]);
 
+  // Smoothly scroll horizontally inside the table wrap without tucking the column under sticky Bot/Type
+  useEffect(() => {
+    if (!focusColReq || activeTab !== 'all') return;
+    const timer = setTimeout(() => {
+      const tbl = tableRef.current;
+      const wrap = tableWrapRef.current;
+      if (!tbl || !wrap) return;
+      const th = Array.from(tbl.querySelectorAll('th[data-col]')).find((el) => el.dataset.col === focusColReq.col);
+      if (!th) return;
+      const s1 = tbl.querySelector('th.sticky-col-1');
+      const s2 = tbl.querySelector('th.sticky-col-2');
+      const stickyW = (s1?.offsetWidth || 0) + (s2?.offsetWidth || 0);
+      const visibleW = Math.max(120, wrap.clientWidth - stickyW);
+      const targetLeft = Math.max(0, th.offsetLeft - stickyW - Math.max(0, (visibleW - th.offsetWidth) / 2));
+      wrap.scrollTo({ left: targetLeft, behavior: 'smooth' });
+    }, 220);
+    return () => clearTimeout(timer);
+  }, [focusColReq, activeTab, visibleCols]);
+
   function toggleSort(col) {
     setSort((prev) => (prev.col === col ? { col, dir: prev.dir === 'asc' ? 'desc' : 'asc' } : { col, dir: 'asc' }));
   }
 
   function handleSaveCols(cols) {
-    const cleaned = cols.filter((c) => c === 'id' || catalogForTypeMap.has(c));
-    const next = cleaned.includes('id') ? cleaned : ['id', ...cleaned];
+    const cleaned = cols.filter((c) => c === 'id' || c === 'type' || catalogForTypeMap.has(c));
+    const next = ensurePinnedCols(cleaned);
     setVisibleColsByType((prev) => ({ ...prev, [typeFilter]: next }));
     try { localStorage.setItem(`${LS_COLS_PREFIX}${typeFilter}`, JSON.stringify(next)); } catch {}
+  }
+
+  function handleResetCols() {
+    handleSaveCols([...defaultColsForType]);
+    clearAllFilters();
   }
 
   function colHeaderLabel(col) {
@@ -485,8 +599,15 @@ export default function DashboardView({
       const tChk = bot.checks?.time;
       const tip = tChk ? tChk.detail : undefined;
       if (bot.no_live_data) return badge('— n/a', 'b-unk');
-      if (tChk?.status === 'mismatch') return <span className="mono" style={{ color: 'var(--crit)', fontWeight: 600 }} title={tip}>{val}</span>;
+      if (tChk?.status === 'mismatch') return badge(`✕ ${val}`, 'b-bad', tip);
       return <span className="mono" title={tip}>{val}</span>;
+    }
+    if (col === 'ntp_synced') {
+      if (bot.no_live_data) return badge('— n/a', 'b-unk');
+      const v = cleanFieldValue(val)?.toLowerCase();
+      if (v === 'yes') return badge('✓ yes', 'b-ok');
+      if (v === 'no') return badge('✕ no', 'b-bad');
+      return badge(`? ${val || 'unknown'}`, 'b-warn');
     }
     if (col === 'plc_status') {
       const cls = val === 'yes' ? 'b-ok' : (val === 'no' ? 'b-bad' : (val === 'unknown' ? 'b-warn' : 'b-unk'));
@@ -497,21 +618,26 @@ export default function DashboardView({
       if (bot.no_live_data) return badge(`— ${val || 'n/a'}`, 'b-unk');
       return badge(`${bot.map_unusual ? '✕' : '✓'} ${val || 'unknown'}`, bot.map_unusual ? 'b-bad' : 'b-ok');
     }
+    if (col === 'map_modified') {
+      if (bot.no_live_data || !val) return <span style={{ color: 'var(--soft)' }}>{val ? String(val) : '—'}</span>;
+      if (bot.map_unusual) return badge(`✕ ${val}`, 'b-bad', 'Active map differs from usual');
+      return <span className="mono">{String(val)}</span>;
+    }
     if (col === 'ram_use') {
       if (val === null || val === undefined || val === '') return <span style={{ color: 'var(--soft)' }}>unknown</span>;
       const n = Number(val);
-      const style = n >= effectiveThresholds.ramCrit
-        ? { color: 'var(--crit)', fontWeight: 700 }
-        : (n > effectiveThresholds.ramWarn ? { color: 'var(--warn)', fontWeight: 700 } : undefined);
-      return <span className="mono" style={style}>{n.toFixed(1)}%</span>;
+      if (n >= effectiveThresholds.ramCrit || n > effectiveThresholds.ramWarn) {
+        return badge(`✕ ${n.toFixed(1)}%`, 'b-bad', `RAM exceeds ${effectiveThresholds.ramWarn}%`);
+      }
+      return <span className="mono">{n.toFixed(1)}%</span>;
     }
     if (col === 'disk_use') {
       if (val === null || val === undefined || val === '') return <span style={{ color: 'var(--soft)' }}>unknown</span>;
       const n = Number(val);
-      const style = n >= effectiveThresholds.diskCrit
-        ? { color: 'var(--crit)', fontWeight: 700 }
-        : (n > effectiveThresholds.diskWarn ? { color: 'var(--warn)', fontWeight: 700 } : undefined);
-      return <span className="mono" style={style}>{n.toFixed(0)}%</span>;
+      if (n >= effectiveThresholds.diskCrit || n > effectiveThresholds.diskWarn) {
+        return badge(`✕ ${n.toFixed(0)}%`, 'b-bad', `Disk exceeds ${effectiveThresholds.diskWarn}%`);
+      }
+      return <span className="mono">{n.toFixed(0)}%</span>;
     }
     if (col === 'sys.cpu_temp_c') {
       if (val === null || val === undefined || val === '' || val === 'dead_bot' || val === 'unknown') {
@@ -529,26 +655,97 @@ export default function DashboardView({
       if (val === null || val === undefined || val === '') return <span style={{ color: 'var(--soft)' }}>—</span>;
       const n = Number(val);
       if (Number.isFinite(n)) {
-        const style = Math.abs(n) > effectiveThresholds.clockDriftWarn ? { color: 'var(--warn)', fontWeight: 700 } : undefined;
-        return <span className="mono" style={style}>{n > 0 ? `+${n}` : n} s</span>;
+        const txt = `${n > 0 ? `+${n}` : n} s`;
+        if (Math.abs(n) > 30) return badge(`✕ ${txt}`, 'b-bad', 'Clock drift > 30s');
+        if (Math.abs(n) > 5) return badge(txt, 'b-warn', 'Clock drift 5–30s');
+        return <span className="mono">{txt}</span>;
       }
     }
     if (col === 'forward_top_speed') {
       if (val === null || val === undefined || val === '') return <span style={{ color: 'var(--soft)' }}>unknown</span>;
       const sChk = bot.checks?.speed;
-      return <span className="mono" style={sChk?.status === 'mismatch' ? { color: 'var(--crit)', fontWeight: 700 } : undefined} title={sChk?.detail}>{Number(val)} m/s</span>;
+      if (sChk?.status === 'mismatch') return badge(`✕ ${Number(val)} m/s`, 'b-bad', sChk?.detail);
+      return <span className="mono" title={sChk?.detail}>{Number(val)} m/s</span>;
+    }
+    const lidarMatch = /^fw\.hardware\.sensors\.lidar\.lidar\[(0|1)\]\.sensor_pos\.(rx|ry|rz|tx|ty|tz)$/.exec(col);
+    if (lidarMatch) {
+      const sIdx = Number(lidarMatch[1]);
+      const axisIdx = LIDAR_AXES_LIST.indexOf(lidarMatch[2]);
+      const clean = cleanFieldValue(val);
+      const expAxes = lidarExpectedAxes[sIdx];
+      if (clean === null) return <span style={{ color: 'var(--soft)' }}>—</span>;
+      if (expAxes && axisIdx >= 0 && expAxes[axisIdx] !== undefined && clean !== expAxes[axisIdx]) {
+        return badge(`✕ ${clean}`, 'b-bad', `Expected most common: ${expAxes[axisIdx]}`);
+      }
+      return <span className="mono">{clean}</span>;
+    }
+    if (col === OBS_ERROR_KEY) {
+      const clean = cleanFieldValue(val);
+      if (clean === null) return <span style={{ color: 'var(--soft)' }}>—</span>;
+      if (typeSummary.obsError?.majority && clean !== typeSummary.obsError.majority) {
+        return badge(`✕ ${clean}`, 'b-bad', `Most common: ${typeSummary.obsError.majority}`);
+      }
+      return <span className="mono">{clean}</span>;
+    }
+    if (col === CAM_DIST_KEY) {
+      const clean = cleanFieldValue(val);
+      if (clean === null) return <span style={{ color: 'var(--soft)' }}>—</span>;
+      if (typeSummary.camDist?.majority && clean !== typeSummary.camDist.majority) {
+        return badge(`✕ ${clean}`, 'b-bad', `Most common: ${typeSummary.camDist.majority}`);
+      }
+      return <span className="mono">{clean}</span>;
+    }
+    if (col === CAM_RECHECK_KEY) {
+      const clean = cleanFieldValue(val);
+      if (clean === null) return <span style={{ color: 'var(--soft)' }}>—</span>;
+      if (typeSummary.camRecheck?.enabled?.majority && clean !== typeSummary.camRecheck.enabled.majority) {
+        return badge(`✕ ${clean}`, 'b-bad', `Most common: ${typeSummary.camRecheck.enabled.majority}`);
+      }
+      return <span className="mono">{clean}</span>;
+    }
+    if (col === CAM_RECHECK_POS_KEY) {
+      const clean = cleanFieldValue(val);
+      if (clean === null) return <span style={{ color: 'var(--soft)' }}>—</span>;
+      if (clean !== '700') return badge(`✕ ${clean}`, 'b-bad', 'Expected: 700');
+      return <span className="mono">{clean}</span>;
+    }
+    if (col === CAM_RECHECK_THRESH_KEY) {
+      const clean = cleanFieldValue(val);
+      if (clean === null) return <span style={{ color: 'var(--soft)' }}>—</span>;
+      if (clean !== '25') return badge(`✕ ${clean}`, 'b-bad', 'Expected: 25');
+      return <span className="mono">{clean}</span>;
     }
     if (val === null || val === undefined || val === '') return <span style={{ color: 'var(--soft)' }}>—</span>;
     return <span className="mono">{String(val)}</span>;
   }
 
+  function formatSpotlightColNames(cols) {
+    const valid = (cols || []).filter((c) => catalogForTypeMap.has(c));
+    if (valid.length === 0) return '';
+    if (valid.length <= 3) return valid.map((c) => colHeaderLabel(c).toUpperCase()).join(', ');
+    return `${colHeaderLabel(valid[0]).toUpperCase()} .. ${colHeaderLabel(valid[valid.length - 1]).toUpperCase()} (${valid.length})`;
+  }
+
   const activeFilterChips = [];
-  if (vdaFilter !== 'all') activeFilterChips.push({ key: 'vda', label: `VDA: ${vdaFilter}`, clear: () => setVdaFilter('all') });
-  if (chartFilter) activeFilterChips.push({ key: 'chart', label: chartFilter.label, clear: () => setChartFilter(null) });
+  for (const cf of chartFilters) {
+    const colText = formatSpotlightColNames(cf.spotlightCols);
+    activeFilterChips.push({
+      key: `cf-${cf.key}`,
+      spotlight: true,
+      label: `Filter: ${cf.filterText}${colText ? ` | Column: ${colText}` : ''}`,
+      clearText: 'clear',
+      clear: () => removeChartFilter(cf),
+    });
+  }
+  const hasVdaChartChip = chartFilters.some((f) => f.kind === 'vda');
+  const hasFwCompChartChip = chartFilters.some((f) => f.kind === 'fwComp');
+  if (vdaFilter !== 'all' && !hasVdaChartChip) {
+    activeFilterChips.push({ key: 'vda', label: `VDA: ${vdaFilter}`, clear: () => setVdaFilter('all') });
+  }
   if (onlyVda) activeFilterChips.push({ key: 'vdaDiffers', label: 'VDA differs', clear: () => setOnlyVda(false) });
   if (onlyFw) activeFilterChips.push({ key: 'fwDiffers', label: 'FW differs', clear: () => setOnlyFw(false) });
   if (onlyAlerts) activeFilterChips.push({ key: 'alerts', label: 'Alerts only', clear: () => setOnlyAlerts(false) });
-  if (fwComp) activeFilterChips.push({ key: 'fwComp', label: `FW: ${fwComp}`, clear: () => setFwComp('') });
+  if (fwComp && !hasFwCompChartChip) activeFilterChips.push({ key: 'fwComp', label: `FW: ${fwComp}`, clear: () => setFwComp('') });
   if (search.trim()) activeFilterChips.push({ key: 'q', label: `Search: ${search.trim()}`, clear: () => setSearch('') });
 
   function clearAllFilters() {
@@ -558,7 +755,8 @@ export default function DashboardView({
     setOnlyFw(false);
     setOnlyAlerts(false);
     setFwComp('');
-    setChartFilter(null);
+    setChartFilters([]);
+    setFocusColReq(null);
     setOnlyMismatches(false);
     setFailCheckFilter('');
   }
@@ -610,7 +808,9 @@ export default function DashboardView({
         fleetBots={fleet.bots}
         vdaDistRows={dist?.vda?.[typeFilter] || []}
         expectedByType={fleet.baselines?.expected_by_type}
+        summary={typeSummary}
         activeVda={vdaFilter}
+        activeChartIds={activeChartIds}
         onSelectTableFilter={handleSelectTableFilter}
       />
 
@@ -671,7 +871,23 @@ export default function DashboardView({
 
         {/* Table Filter Toolbar */}
         <div style={{ padding: '8px 12px', borderBottom: '1px solid var(--line)', display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'center', background: 'var(--panel)' }}>
-          <select value={vdaFilter} onChange={(e) => setVdaFilter(e.target.value)} aria-label="Filter by VDA version">
+          <select
+            value={vdaFilter}
+            onChange={(e) => {
+              const v = e.target.value;
+              setVdaFilter(v);
+              if (v === 'all') {
+                setChartFilters((prev) => prev.filter((x) => x.group !== 'vda'));
+              } else {
+                setChartFilters((prev) => {
+                  const hasVda = prev.some((x) => x.group === 'vda');
+                  if (!hasVda) return prev;
+                  return prev.map((x) => (x.group === 'vda' ? { ...x, key: `vda-${v}`, vda: v, filterText: `VDA = ${v}` } : x));
+                });
+              }
+            }}
+            aria-label="Filter by VDA version"
+          >
             <option value="all">All VDA ({vdaOptions.total})</option>
             {vdaFilter === '(blank)' ? <option value="(blank)">(blank)</option> : null}
             {vdaOptions.items.map(([ver, cnt]) => (
@@ -702,9 +918,11 @@ export default function DashboardView({
           </label>
 
           {activeFilterChips.map((ch) => (
-            <span key={ch.key} className="bots-filter-chip">
+            <span key={ch.key} className={`bots-filter-chip${ch.spotlight ? ' spotlight-chip' : ''}`}>
               <span>{ch.label}</span>
-              <button type="button" onClick={ch.clear} aria-label={`Remove ${ch.label} filter`}>&times;</button>
+              <button type="button" onClick={ch.clear} aria-label={`Remove ${ch.label} filter`}>
+                &times;{ch.clearText ? ` ${ch.clearText}` : ''}
+              </button>
             </span>
           ))}
           {activeFilterChips.length > 0 ? (
@@ -719,7 +937,9 @@ export default function DashboardView({
             catalog={catalogForType}
             visibleCols={visibleCols}
             defaultCols={defaultColsForType}
+            spotlightCols={spotlightCols}
             onChangeVisibleCols={handleSaveCols}
+            onResetCols={handleResetCols}
             onClose={() => setColumnsOpen(false)}
           />
         ) : null}
@@ -731,12 +951,13 @@ export default function DashboardView({
                 ref={topScrollRef}
                 className="v2-top-scroll"
                 onScroll={() => {
-                  if (syncingRef.current) return;
-                  syncingRef.current = true;
+                  if (syncingRef.current === 'wrap') return;
+                  syncingRef.current = 'top';
+                  clearTimeout(syncTimerRef.current);
+                  syncTimerRef.current = setTimeout(() => { syncingRef.current = null; }, 120);
                   if (tableWrapRef.current && topScrollRef.current) {
                     tableWrapRef.current.scrollLeft = topScrollRef.current.scrollLeft;
                   }
-                  syncingRef.current = false;
                 }}
               >
                 <div className="v2-top-scroll-inner" />
@@ -745,12 +966,13 @@ export default function DashboardView({
                 ref={tableWrapRef}
                 className="v2-table-wrap"
                 onScroll={() => {
-                  if (syncingRef.current) return;
-                  syncingRef.current = true;
+                  if (syncingRef.current === 'top') return;
+                  syncingRef.current = 'wrap';
+                  clearTimeout(syncTimerRef.current);
+                  syncTimerRef.current = setTimeout(() => { syncingRef.current = null; }, 120);
                   if (topScrollRef.current && tableWrapRef.current) {
                     topScrollRef.current.scrollLeft = tableWrapRef.current.scrollLeft;
                   }
-                  syncingRef.current = false;
                 }}
                 onWheel={(e) => {
                   if (e.shiftKey && Math.abs(e.deltaY) > 0 && tableWrapRef.current) {
@@ -782,10 +1004,15 @@ export default function DashboardView({
                       {visibleCols.map((col, idx) => {
                         const label = colHeaderLabel(col);
                         const ind = sort.col === col ? (sort.dir === 'asc' ? ' ▲' : ' ▼') : '';
+                        const clsParts = [];
+                        if (idx === 0) clsParts.push('sticky-col-1');
+                        else if (idx === 1) clsParts.push('sticky-col-2');
+                        if (spotlightSet.has(col)) clsParts.push('col-spotlight-th');
                         return (
                           <th
                             key={col}
-                            className={idx === 0 ? 'sticky-col' : undefined}
+                            data-col={col}
+                            className={clsParts.length ? clsParts.join(' ') : undefined}
                             onClick={() => toggleSort(col)}
                             title={`${label} (${col})`}
                           >
@@ -812,11 +1039,18 @@ export default function DashboardView({
                           }
                         }}
                       >
-                        {visibleCols.map((col, idx) => (
-                          <td key={col} className={idx === 0 ? 'sticky-col' : 'trunc'}>
-                            {formatCell(bot, col)}
-                          </td>
-                        ))}
+                        {visibleCols.map((col, idx) => {
+                          const clsParts = [];
+                          if (idx === 0) clsParts.push('sticky-col-1');
+                          else if (idx === 1) clsParts.push('sticky-col-2');
+                          else clsParts.push('trunc');
+                          if (spotlightSet.has(col)) clsParts.push('col-spotlight-td');
+                          return (
+                            <td key={col} className={clsParts.join(' ')}>
+                              {formatCell(bot, col)}
+                            </td>
+                          );
+                        })}
                       </tr>
                     ))}
                   </tbody>
