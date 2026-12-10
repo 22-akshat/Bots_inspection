@@ -7,6 +7,7 @@ import { useBaselines } from './BaselineContext';
 
 const LINKS = [
   ['/', 'Dashboard'],
+  ['/bots', 'Bots'],
   ['/import', 'Import'],
   ['/history', 'History & compare'],
   ['/analysis', 'Analysis'],

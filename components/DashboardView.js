@@ -1,6 +1,7 @@
 'use client';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
+import { useSearchParams } from 'next/navigation';
 import { useBaselines } from './BaselineContext';
 import { BotDetailDrawer } from './BotDrawer';
 import TableSettingsDrawer from './TableSettingsDrawer';
@@ -86,24 +87,115 @@ export default function DashboardView({
   importInfo,
   imports = null,
   selectedImportId = '',
+  isLatestSelected = true,
   onSelectImport = null,
   previousId = null,
   onExport = null,
+  showBackToSummary = false,
 }) {
   const { selectedBaseline } = useBaselines();
+  const searchParams = useSearchParams();
+  const spKey = searchParams ? searchParams.toString() : '';
 
-  const [typeFilter, setTypeFilter] = useState('HTM');
-  const [vdaFilter, setVdaFilter] = useState('all');
-  const [search, setSearch] = useState('');
-  const [onlyVda, setOnlyVda] = useState(false);
-  const [onlyFw, setOnlyFw] = useState(false);
-  const [onlyAlerts, setOnlyAlerts] = useState(false);
-  const [fwComp, setFwComp] = useState('');
-  const [activeTab, setActiveTab] = useState('all');
+  const initParams = useMemo(() => {
+    const sp = new URLSearchParams(spKey);
+    const t = sp.get('type');
+    const tab = sp.get('tab');
+    return {
+      type: t === 'VTM' ? 'VTM' : 'HTM',
+      vda: sp.get('vda') || 'all',
+      q: sp.get('q') || '',
+      onlyVda: sp.get('vdaDiffers') === '1',
+      onlyFw: sp.get('fwDiffers') === '1',
+      onlyAlerts: sp.get('alerts') === '1',
+      fwComp: sp.get('fwComp') || '',
+      tab: ['all', 'compliance', 'fw-vda', 'map', 'alerts'].includes(tab) ? tab : 'all',
+      reach: ['reachable', 'dead'].includes(sp.get('reach')) ? sp.get('reach') : '',
+      status: sp.get('status') || '',
+      onlyMapUnusual: sp.get('mapUnusual') === '1',
+      plc: ['yes', 'no'].includes(sp.get('plc')) ? sp.get('plc') : '',
+      comp: ['match', 'mismatch', 'unknown', 'nodata'].includes(sp.get('comp')) ? sp.get('comp') : '',
+    };
+  }, [spKey]);
+
+  const [typeFilter, setTypeFilter] = useState(initParams.type);
+  const [vdaFilter, setVdaFilter] = useState(initParams.vda);
+  const [search, setSearch] = useState(initParams.q);
+  const [onlyVda, setOnlyVda] = useState(initParams.onlyVda);
+  const [onlyFw, setOnlyFw] = useState(initParams.onlyFw);
+  const [onlyAlerts, setOnlyAlerts] = useState(initParams.onlyAlerts);
+  const [fwComp, setFwComp] = useState(initParams.fwComp);
+  const [activeTab, setActiveTab] = useState(initParams.tab);
+  const [reachFilter, setReachFilter] = useState(initParams.reach);
+  const [statusFilter, setStatusFilter] = useState(initParams.status);
+  const [onlyMapUnusual, setOnlyMapUnusual] = useState(initParams.onlyMapUnusual);
+  const [plcFilter, setPlcFilter] = useState(initParams.plc);
+  const [compFilter, setCompFilter] = useState(initParams.comp);
   const [showAllFwComps, setShowAllFwComps] = useState(false);
-  const [onlyMismatches, setOnlyMismatches] = useState(false);
+  const [onlyMismatches, setOnlyMismatches] = useState(initParams.comp === 'mismatch');
   const [failCheckFilter, setFailCheckFilter] = useState('');
   const [sort, setSort] = useState({ col: 'id', dir: 'asc' });
+
+  useEffect(() => {
+    setTypeFilter(initParams.type);
+    setVdaFilter(initParams.vda);
+    setSearch(initParams.q);
+    setOnlyVda(initParams.onlyVda);
+    setOnlyFw(initParams.onlyFw);
+    setOnlyAlerts(initParams.onlyAlerts);
+    setFwComp(initParams.fwComp);
+    setActiveTab(initParams.tab);
+    setReachFilter(initParams.reach);
+    setStatusFilter(initParams.status);
+    setOnlyMapUnusual(initParams.onlyMapUnusual);
+    setPlcFilter(initParams.plc);
+    setCompFilter(initParams.comp);
+    if (initParams.comp === 'mismatch') setOnlyMismatches(true);
+  }, [initParams]);
+
+  useEffect(() => {
+    if (!showBackToSummary || typeof window === 'undefined') return;
+    const sp = new URLSearchParams();
+    if (selectedImportId && !isLatestSelected) sp.set('import', String(selectedImportId));
+    if (typeFilter && typeFilter !== 'HTM') sp.set('type', typeFilter);
+    else if (typeFilter === 'HTM' && (vdaFilter !== 'all' || reachFilter || statusFilter || onlyFw || onlyVda || onlyAlerts || fwComp || onlyMapUnusual || plcFilter || compFilter || activeTab !== 'all' || search.trim())) {
+      sp.set('type', 'HTM');
+    }
+    if (activeTab && activeTab !== 'all') sp.set('tab', activeTab);
+    if (vdaFilter && vdaFilter !== 'all') sp.set('vda', vdaFilter);
+    if (search.trim()) sp.set('q', search.trim());
+    if (onlyVda) sp.set('vdaDiffers', '1');
+    if (onlyFw) sp.set('fwDiffers', '1');
+    if (onlyAlerts) sp.set('alerts', '1');
+    if (fwComp) sp.set('fwComp', fwComp);
+    if (reachFilter) sp.set('reach', reachFilter);
+    if (statusFilter) sp.set('status', statusFilter);
+    if (onlyMapUnusual) sp.set('mapUnusual', '1');
+    if (plcFilter) sp.set('plc', plcFilter);
+    if (compFilter) sp.set('comp', compFilter);
+    const qs = sp.toString();
+    const target = qs ? `${window.location.pathname}?${qs}` : window.location.pathname;
+    if (window.location.pathname + window.location.search !== target) {
+      window.history.replaceState(null, '', target);
+    }
+  }, [
+    showBackToSummary,
+    selectedImportId,
+    isLatestSelected,
+    typeFilter,
+    activeTab,
+    vdaFilter,
+    search,
+    onlyVda,
+    onlyFw,
+    onlyAlerts,
+    fwComp,
+    reachFilter,
+    statusFilter,
+    onlyMapUnusual,
+    plcFilter,
+    compFilter,
+  ]);
 
   const [thresholdOverridesByType, setThresholdOverridesByType] = useState({ HTM: {}, VTM: {} });
   const [visibleColsByType, setVisibleColsByType] = useState({
@@ -259,7 +351,7 @@ export default function DashboardView({
   }, [fleet.bots, typeFilter]);
 
   useEffect(() => {
-    if (vdaFilter !== 'all' && !vdaOptions.items.some(([v]) => v === vdaFilter)) {
+    if (vdaFilter !== 'all' && vdaFilter !== '(blank)' && !vdaOptions.items.some(([v]) => v === vdaFilter)) {
       setVdaFilter('all');
     }
   }, [vdaOptions, vdaFilter]);
@@ -270,13 +362,24 @@ export default function DashboardView({
     }
   }, [catalogForTypeMap, sort.col]);
 
-  useEffect(() => {
+  function handleSelectType(nextType) {
+    setTypeFilter(nextType);
     setFwComp('');
-  }, [typeFilter]);
+  }
 
   // Single source of truth for KPIs + Compliance summary + downstream filtering
   const scopedBots = useMemo(
-    () => fleet.bots.filter((b) => (typeFilter === 'all' || b.type === typeFilter) && (vdaFilter === 'all' || b.vda_version === vdaFilter)),
+    () => fleet.bots.filter((b) => {
+      if (typeFilter !== 'all' && b.type !== typeFilter) return false;
+      if (vdaFilter !== 'all') {
+        if (vdaFilter === '(blank)') {
+          if (b.vda_version && b.vda_version !== 'unknown') return false;
+        } else if (b.vda_version !== vdaFilter) {
+          return false;
+        }
+      }
+      return true;
+    }),
     [fleet.bots, typeFilter, vdaFilter]
   );
 
@@ -286,6 +389,15 @@ export default function DashboardView({
   const filteredBots = useMemo(() => {
     const q = search.trim().toLowerCase();
     return scopedBots.filter((b) => {
+      if (reachFilter === 'reachable' && b.is_dead) return false;
+      if (reachFilter === 'dead' && !b.is_dead) return false;
+      if (statusFilter) {
+        const st = String(b.raw_row?.bot_status || '').trim() || '(blank)';
+        if (st !== statusFilter) return false;
+      }
+      if (onlyMapUnusual && !b.map_unusual) return false;
+      if (plcFilter && b.plc_status !== plcFilter) return false;
+      if (compFilter && b.complianceStatus !== compFilter) return false;
       if (onlyAlerts && b.alert_count === 0) return false;
       if (onlyFw && b.fw_diff_count === 0) return false;
       if (onlyVda && !b.vda_unusual) return false;
@@ -293,17 +405,24 @@ export default function DashboardView({
       if (q && !b.id.toLowerCase().includes(q) && !b.ip.toLowerCase().includes(q)) return false;
       return true;
     });
-  }, [scopedBots, search, onlyAlerts, onlyFw, onlyVda, fwComp]);
+  }, [scopedBots, search, reachFilter, statusFilter, onlyMapUnusual, plcFilter, compFilter, onlyAlerts, onlyFw, onlyVda, fwComp]);
 
   const complianceBots = useMemo(() => {
     const q = search.trim().toLowerCase();
     return scopedBots.filter((b) => {
+      if (reachFilter === 'reachable' && b.is_dead) return false;
+      if (reachFilter === 'dead' && !b.is_dead) return false;
+      if (statusFilter) {
+        const st = String(b.raw_row?.bot_status || '').trim() || '(blank)';
+        if (st !== statusFilter) return false;
+      }
+      if (compFilter && b.complianceStatus !== compFilter) return false;
       if (onlyMismatches && !b.hasMismatch) return false;
       if (failCheckFilter && b.checks?.[failCheckFilter]?.status !== 'mismatch') return false;
       if (q && !b.id.toLowerCase().includes(q) && !b.ip.toLowerCase().includes(q)) return false;
       return true;
     });
-  }, [scopedBots, onlyMismatches, failCheckFilter, search]);
+  }, [scopedBots, reachFilter, statusFilter, compFilter, onlyMismatches, failCheckFilter, search]);
 
   const sortedBots = useMemo(
     () => [...filteredBots].sort((a, b) => compareSortVal(getCellValue(a, sort.col), getCellValue(b, sort.col), sort.col, sort.dir)),
@@ -582,17 +701,64 @@ export default function DashboardView({
     botsSub = <><span>HTM: {kpis.htm}</span><span>&middot;</span><span>VTM: {kpis.vtm}</span><span>&middot;</span><span>VDA {vdaFilter}</span></>;
   }
 
+  const activeFilterChips = [];
+  if (vdaFilter !== 'all') activeFilterChips.push({ key: 'vda', label: `VDA: ${vdaFilter}`, clear: () => setVdaFilter('all') });
+  if (reachFilter) activeFilterChips.push({ key: 'reach', label: reachFilter === 'dead' ? 'Dead bots only' : 'Reachable only', clear: () => setReachFilter('') });
+  if (statusFilter) activeFilterChips.push({ key: 'status', label: `Status: ${statusFilter}`, clear: () => setStatusFilter('') });
+  if (onlyVda) activeFilterChips.push({ key: 'vdaDiffers', label: 'VDA differs', clear: () => setOnlyVda(false) });
+  if (onlyFw) activeFilterChips.push({ key: 'fwDiffers', label: 'FW differs', clear: () => setOnlyFw(false) });
+  if (onlyMapUnusual) activeFilterChips.push({ key: 'mapUnusual', label: 'Map not usual', clear: () => setOnlyMapUnusual(false) });
+  if (plcFilter) activeFilterChips.push({ key: 'plc', label: `PLC: ${plcFilter}`, clear: () => setPlcFilter('') });
+  if (compFilter) activeFilterChips.push({ key: 'comp', label: `Compliance: ${compFilter}`, clear: () => { setCompFilter(''); setOnlyMismatches(false); } });
+  if (onlyAlerts) activeFilterChips.push({ key: 'alerts', label: 'Alerts only', clear: () => setOnlyAlerts(false) });
+  if (fwComp) activeFilterChips.push({ key: 'fwComp', label: `FW: ${fwComp}`, clear: () => setFwComp('') });
+  if (search.trim()) activeFilterChips.push({ key: 'q', label: `Search: ${search.trim()}`, clear: () => setSearch('') });
+
+  function clearAllFilters() {
+    setVdaFilter('all');
+    setSearch('');
+    setOnlyVda(false);
+    setOnlyFw(false);
+    setOnlyAlerts(false);
+    setFwComp('');
+    setReachFilter('');
+    setStatusFilter('');
+    setOnlyMapUnusual(false);
+    setPlcFilter('');
+    setCompFilter('');
+    setOnlyMismatches(false);
+    setFailCheckFilter('');
+  }
+
+  const summaryHref = selectedImportId && !isLatestSelected ? `/?import=${selectedImportId}` : '/';
+
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+      {showBackToSummary ? (
+        <div className="bots-nav-strip">
+          <Link className="btn small" href={summaryHref}>&larr; Back to summary</Link>
+          {activeFilterChips.map((ch) => (
+            <span key={ch.key} className="bots-filter-chip">
+              <span>{ch.label}</span>
+              <button type="button" onClick={ch.clear} aria-label={`Remove ${ch.label} filter`}>×</button>
+            </span>
+          ))}
+          {activeFilterChips.length > 1 ? (
+            <button type="button" className="small" onClick={clearAllFilters}>Clear all</button>
+          ) : null}
+        </div>
+      ) : null}
+
       {/* Snapshot bar + Shared Filters */}
       <section className="v2-filter-bar">
         <div className="v2-seg" role="group" aria-label="Bot type filter">
-          <button type="button" className={typeFilter === 'HTM' ? 'active' : ''} onClick={() => setTypeFilter('HTM')}>HTM ({typeCounts.htm})</button>
-          <button type="button" className={typeFilter === 'VTM' ? 'active' : ''} onClick={() => setTypeFilter('VTM')}>VTM ({typeCounts.vtm})</button>
+          <button type="button" className={typeFilter === 'HTM' ? 'active' : ''} onClick={() => handleSelectType('HTM')}>HTM ({typeCounts.htm})</button>
+          <button type="button" className={typeFilter === 'VTM' ? 'active' : ''} onClick={() => handleSelectType('VTM')}>VTM ({typeCounts.vtm})</button>
         </div>
 
         <select value={vdaFilter} onChange={(e) => setVdaFilter(e.target.value)} aria-label="Filter by VDA version">
           <option value="all">All VDA ({vdaOptions.total})</option>
+          {vdaFilter === '(blank)' ? <option value="(blank)">(blank)</option> : null}
           {vdaOptions.items.map(([ver, cnt]) => (
             <option key={ver} value={ver}>{ver} ({cnt})</option>
           ))}
