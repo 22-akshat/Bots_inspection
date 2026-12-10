@@ -156,10 +156,12 @@ set "UPDRESP=%TMPDIR%\upd.txt"
 set "RUNCMD=%TMPDIR%\run_ssh.cmd"
 type nul > "%RUNLOG%"
 
+set "REMOTE_CMD=bash -lc 'cd %SCRIPT_DIR% && python3 -u %SCRIPT_NAME%'"
+
 > "%RUNCMD%" (
   echo @echo off
-  echo %SSH_BASE% "bash -lc 'cd %SCRIPT_DIR% && python3 -u %SCRIPT_NAME%'" ^< nul ^> "%RUNLOG%" 2^>^&1
-  echo ^>"%DONEFILE%" echo %%ERRORLEVEL%%
+  echo %%SSH_BASE%% "%%REMOTE_CMD%%" ^< nul ^> "%%RUNLOG%%" 2^>^&1
+  echo ^>"%%DONEFILE%%" echo %%%%ERRORLEVEL%%%%
 )
 
 start /b "" cmd.exe /c call "%RUNCMD%"
