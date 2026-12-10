@@ -29,7 +29,7 @@ export default function ImportPage() {
 
   const syncData = syncStatus.data;
   const syncJob = syncData ? syncData.job : null;
-  const syncRunning = Boolean(syncJob && syncJob.status === 'running');
+  const syncRunning = Boolean(syncJob && (syncJob.status === 'running' || syncJob.status === 'queued'));
 
   useEffect(() => {
     if (!syncRunning) return;
@@ -40,7 +40,7 @@ export default function ImportPage() {
   }, [syncRunning, syncStatus.reload]);
 
   useEffect(() => {
-    if (!syncJob || syncJob.status === 'running' || syncJob.acknowledged) return;
+    if (!syncJob || syncJob.status === 'running' || syncJob.status === 'queued' || syncJob.acknowledged) return;
     if (handledJobId.current === syncJob.id) return;
     handledJobId.current = syncJob.id;
 
@@ -151,6 +151,7 @@ export default function ImportPage() {
     ? Math.min(99, Math.round((syncJob.processedBots / syncJob.totalBots) * 100))
     : null;
   const phaseLabels = {
+    waiting_for_worker: 'Waiting for fleet worker…',
     connecting: 'Connecting via SSH…',
     running_script: 'Running remote fetch script…',
     downloading_excel: 'Downloading generated Excel…',
@@ -164,22 +165,37 @@ export default function ImportPage() {
     <>
       <header>
         <h1>Import data</h1>
-        <p className="muted">Fetch directly from the fleet over SSH, or drop a local Excel/CSV file below.</p>
+        <p className="muted">Fetch directly from the fleet, or drop a local Excel/CSV file below.</p>
       </header>
 
       <section className="sec v2-card" style={{ padding: 16 }}>
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, justifyContent: 'space-between', alignItems: 'center' }}>
           <div style={{ minWidth: 0 }}>
-            <h2 style={{ marginBottom: 4 }}>Fetch directly from fleet</h2>
+            <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8, marginBottom: 4 }}>
+              <h2>Fetch directly from fleet</h2>
+              {syncData && syncData.configured && syncData.mode === 'worker' ? (
+                <span className={'chip ' + (syncData.workerOnline ? 'good' : 'warn')}>
+                  {syncData.workerOnline ? `Worker online (${syncData.workerName || 'connected'})` : 'Worker offline'}
+                </span>
+              ) : null}
+            </div>
             {syncData && syncData.configured ? (
               <p className="muted">
-                Connects to <span className="mono">{syncData.targetLabel}</span> and runs <span className="mono">{syncData.remoteScript}</span>.
+                {syncData.mode === 'worker' ? (
+                  <>
+                    Queues a sync job for <span className="mono">{syncData.workerName || 'scripts/fleet-worker.py'}</span> running <span className="mono">{syncData.remoteScript}</span>.
+                  </>
+                ) : (
+                  <>
+                    Connects to <span className="mono">{syncData.targetLabel}</span> and runs <span className="mono">{syncData.remoteScript}</span>.
+                  </>
+                )}
               </p>
             ) : (
               <p className="muted">
                 {syncStatus.loading
-                  ? 'Checking SSH sync configuration…'
-                  : 'Remote SSH sync is not configured in this environment. Set FLEET_SSH_* in .env for local one-click sync, or upload a file below.'}
+                  ? 'Checking sync configuration…'
+                  : 'Remote sync is not configured in this environment. Set FLEET_SYNC_TOKEN (for Vercel worker) or FLEET_SSH_* (for local SSH) in env vars, or upload a file below.'}
               </p>
             )}
           </div>

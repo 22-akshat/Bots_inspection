@@ -38,3 +38,24 @@ model Setting {
   key   String @id
   value Json
 }
+
+// Remote sync queue for worker mode (e.g. Vercel deployment + external worker).
+model SyncJob {
+  id            Int       @id @default(autoincrement())
+  status        String    // queued | running | completed | failed | cancelled
+  phase         String    // waiting_for_worker | connecting | running_script | downloading_excel | parsing | saving | done | error
+  autoSave      Boolean   @default(false)
+  note          String?
+  totalBots     Int?
+  processedBots Int       @default(0)
+  currentBot    String?
+  logs          Json      @default("[]")
+  error         String?
+  savedImport   Json?
+  result        Json?
+  acknowledged  Boolean   @default(false)
+  workerName    String?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+  finishedAt    DateTime?
+}
