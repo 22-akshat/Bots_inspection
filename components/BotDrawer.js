@@ -804,7 +804,8 @@ export function BotDetailDrawer({
   const reachableSameType = useMemo(() => {
     if (!bot) return [];
     const source = fleetBots.length ? fleetBots : [bot];
-    return source.filter((b) => b.type === bot.type && !b.is_dead);
+    const live = source.filter((b) => b.type === bot.type && !b.is_dead);
+    return live.length ? live : source.filter((b) => b.type === bot.type && !b.no_live_data);
   }, [fleetBots, bot]);
 
   const fwBaselineCtx = useMemo(
@@ -815,7 +816,7 @@ export function BotDetailDrawer({
   const rawEntries = useMemo(() => {
     if (!bot?.raw_row) return [];
     return Object.entries(bot.raw_row)
-      .filter(([k]) => Boolean(k) && isColumnApplicableToType(k, bot.type, fwBaselineCtx))
+      .filter(([k]) => Boolean(k) && k !== '_stale_from' && isColumnApplicableToType(k, bot.type, fwBaselineCtx))
       .sort((a, b) => a[0].localeCompare(b[0]))
       .map(([k, v]) => ({
         key: k,
@@ -839,22 +840,22 @@ export function BotDetailDrawer({
   const timeTolSec = localThresholds?.clockDriftWarn ?? thresholds.timeToleranceSec ?? 60;
 
   const fwFleet = useMemo(
-    () => (bot && !bot.is_dead ? buildFwFleetDistributions(bot, reachableSameType, expectedFwMap) : null),
+    () => (bot && !bot.no_live_data ? buildFwFleetDistributions(bot, reachableSameType, expectedFwMap) : null),
     [bot, reachableSameType, expectedFwMap]
   );
 
   const configMetrics = useMemo(
-    () => (bot && !bot.is_dead ? buildConfigDistributions(bot, reachableSameType, fwBaselineCtx) : []),
+    () => (bot && !bot.no_live_data ? buildConfigDistributions(bot, reachableSameType, fwBaselineCtx) : []),
     [bot, reachableSameType, fwBaselineCtx]
   );
 
   const lidarSensors = useMemo(
-    () => (bot && !bot.is_dead ? extractLidarData(bot, reachableSameType) : []),
+    () => (bot && !bot.no_live_data ? extractLidarData(bot, reachableSameType) : []),
     [bot, reachableSameType]
   );
 
   const sysHealth = useMemo(
-    () => (bot && !bot.is_dead ? parseSystemHealth(bot, {
+    () => (bot && !bot.no_live_data ? parseSystemHealth(bot, {
       diskPct: localThresholds?.diskWarn ?? thresholds.diskThresh,
       ramPct: localThresholds?.ramWarn ?? thresholds.ramThresh,
       cpuTempWarn: cpuWarn,
@@ -864,7 +865,7 @@ export function BotDetailDrawer({
   );
 
   const mapPlc = useMemo(
-    () => (bot && !bot.is_dead ? extractMapAndPlc(bot, reachableSameType) : null),
+    () => (bot && !bot.no_live_data ? extractMapAndPlc(bot, reachableSameType) : null),
     [bot, reachableSameType]
   );
 
@@ -877,7 +878,7 @@ export function BotDetailDrawer({
 
   // VDA chip tone
   let vdaChip = { tone: 'unk', icon: '—', label: `VDA: ${displayVal(bot.vda_version)}` };
-  if (!bot.is_dead && !isMissingVal(bot.vda_version)) {
+  if (!bot.no_live_data && !isMissingVal(bot.vda_version)) {
     if (bot.vda_status === 'match') vdaChip = { tone: 'ok', icon: '✓', label: `VDA: ${bot.vda_version}` };
     else if (bot.vda_status === 'differs') vdaChip = { tone: 'warn', icon: '⚠', label: `VDA: ${bot.vda_version}` };
   }
@@ -1015,8 +1016,8 @@ export function BotDetailDrawer({
             )}
           </SectionCard>
 
-          {/* Special dead_bot state instead of empty charts */}
-          {bot.is_dead ? (
+          {/* Special dead_bot state only when no earlier snapshot exists */}
+          {bot.no_live_data ? (
             <section className="bd-card bd-dead-state" aria-label="No data from this bot">
               <div className="bd-dead-icon" aria-hidden="true">✕</div>
               <h3 className="bd-dead-title">No data from this bot</h3>
@@ -1041,6 +1042,14 @@ export function BotDetailDrawer({
             </section>
           ) : (
             <>
+              {bot.has_cached_data ? (
+                <section className="bd-card" style={{ borderColor: 'var(--warn-bd)', background: 'var(--warn-bg)', padding: '10px 14px' }}>
+                  <strong style={{ color: 'var(--warn)' }}>Bot unreachable (dead_bot) in this snapshot</strong>
+                  <p className="muted" style={{ marginTop: 4 }}>
+                    Showing last known data from import #{bot.stale_from.importId} ({bot.stale_from.fileName} · {collectedInfo.exact}) until new data is collected from this bot.
+                  </p>
+                </section>
+              ) : null}
               {/* 1. SUMMARY ROW (4 stat tiles) */}
               <SectionCard
                 id="summary"

@@ -317,7 +317,7 @@ export default function DashboardView({
   }, [filteredBots]);
 
   const vdaBars = useMemo(() => {
-    const reach = fleet.bots.filter((b) => !b.is_dead && (typeFilter === 'all' || b.type === typeFilter));
+    const reach = fleet.bots.filter((b) => !b.no_live_data && (typeFilter === 'all' || b.type === typeFilter));
     const counts = new Map();
     const anyWrong = new Set();
     for (const b of reach) {
@@ -330,7 +330,7 @@ export default function DashboardView({
   }, [fleet.bots, typeFilter]);
 
   const fwBars = useMemo(() => {
-    const reach = fleet.bots.filter((b) => !b.is_dead && (typeFilter === 'all' || b.type === typeFilter));
+    const reach = fleet.bots.filter((b) => !b.no_live_data && (typeFilter === 'all' || b.type === typeFilter));
     const map = new Map();
     for (const b of reach) {
       for (const df of (b.fw_wrong_diffs || [])) {
@@ -448,14 +448,28 @@ export default function DashboardView({
 
   function formatCell(bot, col) {
     const val = getCellValue(bot, col);
-    if (col === 'id') return <strong className="mono">{val}</strong>;
+    if (col === 'id') {
+      if (bot.has_cached_data) {
+        const from = bot.stale_from;
+        return (
+          <span
+            style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
+            title={`dead_bot in this snapshot — showing last known data from import #${from.importId} (${fmtDate(from.createdAt)})`}
+          >
+            <strong className="mono">{val}</strong>
+            <span className="v2-badge b-unk" style={{ fontSize: 10.5, padding: '1px 6px' }}>cached #{from.importId}</span>
+          </span>
+        );
+      }
+      return <strong className="mono">{val}</strong>;
+    }
     if (col === 'vda_version') {
       if (bot.vda_status === 'match') return badge(`✓ ${val}`, 'b-ok');
       if (bot.vda_status === 'differs') return badge(`✕ ${val}`, 'b-bad', `Wrong VDA — expected for ${bot.type}: ${bot.usual_vda || 'unknown'}`);
       return badge(`— ${val || 'unknown'}`, 'b-unk');
     }
     if (col === 'fw_differs') {
-      if (bot.is_dead || val === 'n/a') return badge('— n/a', 'b-unk');
+      if (bot.no_live_data || val === 'n/a') return badge('— n/a', 'b-unk');
       const wrongList = bot.fw_wrong_diffs || [];
       const unknownList = bot.fw_unknown_diffs || [];
       const allIssues = [...wrongList, ...unknownList];
@@ -503,7 +517,7 @@ export default function DashboardView({
     if (col === 'bot_time_local') {
       const tChk = bot.checks?.time;
       const tip = tChk ? tChk.detail : undefined;
-      if (bot.is_dead) return badge('— n/a', 'b-unk');
+      if (bot.no_live_data) return badge('— n/a', 'b-unk');
       if (tChk?.status === 'mismatch') return <span className="mono" style={{ color: 'var(--crit)', fontWeight: 600 }} title={tip}>{val}</span>;
       return <span className="mono" title={tip}>{val}</span>;
     }
@@ -513,7 +527,7 @@ export default function DashboardView({
       return badge(`${icon} ${val}`, cls);
     }
     if (col === 'map_group') {
-      if (bot.is_dead) return badge(`— ${val || 'n/a'}`, 'b-unk');
+      if (bot.no_live_data) return badge(`— ${val || 'n/a'}`, 'b-unk');
       return badge(`${bot.map_unusual ? '✕' : '✓'} ${val || 'unknown'}`, bot.map_unusual ? 'b-bad' : 'b-ok');
     }
     if (col === 'ram_use') {
