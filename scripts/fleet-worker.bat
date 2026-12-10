@@ -73,7 +73,7 @@ set "JOB_ID="
 set "WANTED_COLS="
 set "WANTED_PREFIXES="
 set "POLL_ERR="
-for /f "usebackq tokens=1* delims==" %%A in ("%POLLFILE%") do (
+for /f "usebackq tokens=1* delims==" %%A in (`findstr /b "JOB_ID= WANTED_COLS= WANTED_PREFIXES= ERROR=" "%POLLFILE%" 2^>nul`) do (
   if "%%A"=="JOB_ID" set "JOB_ID=%%B"
   if "%%A"=="WANTED_COLS" set "WANTED_COLS=%%B"
   if "%%A"=="WANTED_PREFIXES" set "WANTED_PREFIXES=%%B"
@@ -103,7 +103,12 @@ echo [worker] Picked up job #%JOB_ID%
 call :run_job
 rmdir /s /q "%TMPDIR%" 2>nul
 
-if "%ONCE%"=="1" goto :eof
+if "%ONCE%"=="1" (
+  echo [worker] --once specified; exiting.
+  goto :eof
+)
+echo [worker] Waiting for next job...
+timeout /t %POLL_SEC% /nobreak >nul
 goto poll_loop
 
 :run_job
@@ -222,7 +227,7 @@ set "SKIPOPT="
 if %LASTLINE% gtr 0 set "SKIPOPT=skip=%LASTLINE% "
 > "%CHUNK%" (
   for /f "%SKIPOPT%tokens=1* delims=:" %%K in ('findstr /n "^" "%RUNLOG%"') do (
-    if not "%%L"=="" echo(%%L
+    echo(%%L
     set /a LASTLINE+=1
   )
 )
@@ -230,7 +235,7 @@ for %%A in ("%CHUNK%") do set "CHUNK_SIZE=%%~zA"
 if "%CHUNK_SIZE%"=="0" goto :eof
 type "%CHUNK%"
 curl.exe -s -X POST -H "Authorization: Bearer %TOKEN%" -H "Content-Type: text/plain; charset=utf-8" --data-binary "@%CHUNK%" "%URL%/api/sync/worker?action=update&format=text&jobId=%JOB_ID%&phase=running_script&workerName=%WORKER_NAME%" > "%UPDRESP%" 2>nul
-for /f "usebackq tokens=1* delims==" %%A in ("%UPDRESP%") do (
+for /f "usebackq tokens=1* delims==" %%A in (`findstr /b "CANCELLED=" "%UPDRESP%" 2^>nul`) do (
   if "%%A"=="CANCELLED" if "%%B"=="1" set "WAS_CANCELLED=1"
 )
 goto :eof
