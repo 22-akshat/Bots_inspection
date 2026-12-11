@@ -28,9 +28,6 @@ export default function ImportPage() {
   const [deletingId, setDeletingId] = useState(null);
   const [pinningId, setPinningId] = useState(null);
   const [pendingDelete, setPendingDelete] = useState(null);
-  const [pendingDryRunPin, setPendingDryRunPin] = useState(false);
-  const [runningDryRun, setRunningDryRun] = useState(false);
-  const [retentionDryRun, setRetentionDryRun] = useState(null);
   const [importFilter, setImportFilter] = useState('all');
   const [saved, setSaved] = useState(null);
   const [over, setOver] = useState(false);
@@ -201,32 +198,6 @@ export default function ImportPage() {
     } finally {
       setDeletingId(null);
     }
-  }
-
-  async function executeRetentionDryRun(pin = '') {
-    setRunningDryRun(true);
-    setErr('');
-    try {
-      const opts = pin ? { headers: { 'x-admin-pin': pin } } : undefined;
-      const res = await sendJson('/api/imports/retention', 'POST', {}, opts);
-      setRetentionDryRun(res);
-      setPendingDryRunPin(false);
-    } catch (e) {
-      if (pin && (e?.code === 'PIN_INVALID' || e?.code === 'PIN_LOCKED' || e?.code === 'PIN_REQUIRED')) {
-        throw e;
-      }
-      setErr('Could not run retention dry-run: ' + e.message);
-    } finally {
-      setRunningDryRun(false);
-    }
-  }
-
-  function startRetentionDryRun() {
-    if (adminPinEnabled) {
-      setPendingDryRunPin(true);
-      return;
-    }
-    executeRetentionDryRun();
   }
 
   const c = model ? model.counts : null;
@@ -479,59 +450,10 @@ export default function ImportPage() {
       <section className="sec v2-card" style={{ padding: 14 }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
           <h2>Saved imports ({list.length})</h2>
-          <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 10 }}>
-            <span className="muted" style={{ fontSize: 12 }}>
-              Retention: keeps all imports from last 3 days, 1 latest per day up to 90 days, removes older than 90 days (pinned never deleted).
-            </span>
-            <button
-              type="button"
-              className="small"
-              disabled={runningDryRun}
-              onClick={startRetentionDryRun}
-              title="Preview which imports would be removed without deleting anything"
-            >
-              {runningDryRun ? 'Checking…' : 'Retention dry-run'}
-            </button>
-          </div>
+          <span className="muted" style={{ fontSize: 12 }}>
+            Retention: keeps all imports from last 3 days, 1 latest per day up to 90 days, removes older than 90 days (pinned never deleted).
+          </span>
         </div>
-
-        {retentionDryRun ? (
-          <div
-            style={{
-              marginTop: 10,
-              padding: '10px 12px',
-              borderRadius: 8,
-              border: '1px solid var(--line)',
-              background: 'var(--bg)',
-              display: 'flex',
-              flexDirection: 'column',
-              gap: 6,
-            }}
-          >
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-              <span style={{ fontSize: 12.5 }}>
-                <strong>Retention dry-run (no data deleted):</strong> Total {retentionDryRun.total} · Would keep{' '}
-                <strong style={{ color: 'var(--ok)' }}>{retentionDryRun.keptCount}</strong> · Would remove{' '}
-                <strong style={{ color: retentionDryRun.deleteCount ? 'var(--crit)' : 'var(--ok)' }}>{retentionDryRun.deleteCount}</strong>
-              </span>
-              <button type="button" className="small" onClick={() => setRetentionDryRun(null)}>Dismiss</button>
-            </div>
-            {retentionDryRun.toDelete && retentionDryRun.toDelete.length > 0 ? (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 4, maxHeight: 160, overflowY: 'auto' }}>
-                {retentionDryRun.toDelete.map((imp) => (
-                  <div key={imp.id} className="mono" style={{ fontSize: 11.5, display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-                    <span className="bold">#{imp.id}</span>
-                    <span>{imp.fileName}</span>
-                    <span className="muted">{fmtDate(imp.createdAt)}</span>
-                    <span className="v2-badge b-bad">{imp.reason}</span>
-                  </div>
-                ))}
-              </div>
-            ) : (
-              <span className="muted" style={{ fontSize: 12 }}>No imports would be deleted right now.</span>
-            )}
-          </div>
-        ) : null}
 
         {pinUnprotected ? (
           <div className="warn-banner" role="status" style={{ marginTop: 8 }}>
@@ -639,15 +561,6 @@ export default function ImportPage() {
         confirmDanger
         onCancel={() => setPendingDelete(null)}
         onSubmit={confirmPinDelete}
-      />
-
-      <AdminPinModal
-        open={pendingDryRunPin}
-        title="Run retention dry-run"
-        description="Enter ADMIN_PIN to preview which imports would be kept or deleted (no data will be deleted)."
-        confirmLabel="Run dry-run"
-        onCancel={() => setPendingDryRunPin(false)}
-        onSubmit={executeRetentionDryRun}
       />
     </>
   );
