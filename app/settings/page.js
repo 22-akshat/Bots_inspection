@@ -6,6 +6,7 @@ import {
   cloneTypeBaseline,
   createBlankTypeBaseline,
   diffBaselineSnapshots,
+  emptyTypeBaseline,
   proposeBaselineFromFleet,
 } from '@/lib/baselines';
 import { buildFwBaselineContext, isColumnApplicableToType } from '@/lib/column-meta';
@@ -504,6 +505,12 @@ export default function Settings() {
     setActiveCfg((p) => ({ ...p, fwVersions: saved.fwVersions }));
   }
 
+  function handleLoadBaseline10Fw() {
+    const def = emptyTypeBaseline(editTab);
+    setActiveCfg((p) => ({ ...p, fwVersions: def.fwVersions }));
+    setMsg({ kind: 'ok', text: `Loaded built-in Baseline 1.0 firmware list for ${editTab}. Review changes and click Save to apply.` });
+  }
+
   if (s.error) return <Msg kind="err">{s.error}</Msg>;
   if ((s.loading && !s.data) || !editHtm || !editVtm || !activeCfg) return <p className="muted">Loading…</p>;
 
@@ -878,6 +885,14 @@ export default function Settings() {
                 onClick={handleSetAllFwToFleet}
               >
                 Set all to fleet usual
+              </button>
+              <button
+                type="button"
+                className="small"
+                onClick={handleLoadBaseline10Fw}
+                title={`Load built-in Baseline 1.0 firmware list for ${editTab}`}
+              >
+                Load Baseline 1.0
               </button>
               <button
                 type="button"
