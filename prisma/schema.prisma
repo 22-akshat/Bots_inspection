@@ -9,17 +9,14 @@ datasource db {
 
 // One row per imported bot_details sheet.
 model Import {
-  id            Int           @id @default(autoincrement())
-  fileName      String
-  note          String?
-  createdAt     DateTime      @default(now())
-  lastCheckedAt DateTime?
-  pinned        Boolean       @default(false)
-  source        String        @default("manual")
-  botCount      Int
+  id        Int           @id @default(autoincrement())
+  fileName  String
+  note      String?
+  createdAt DateTime      @default(now())
+  botCount  Int
   // counts at the time of import (total, dead, off baseline ...), used for the trend chart
-  stats         Json
-  bots          BotSnapshot[]
+  stats     Json
+  bots      BotSnapshot[]
 }
 
 // One row per bot per import. `data` holds the columns the app reads (status, ip, vda, app versions, config values).

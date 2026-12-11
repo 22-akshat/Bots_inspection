@@ -1,7 +1,6 @@
 'use client';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
-import AdminPinModal from '@/components/AdminPinModal';
 import DiffView from '@/components/DiffView';
 import { Tiles, Msg } from '@/components/ui';
 import { analyze } from '@/lib/analysis';
@@ -26,9 +25,6 @@ export default function ImportPage() {
   const [syncCancelling, setSyncCancelling] = useState(false);
   const [saving, setSaving] = useState(false);
   const [deletingId, setDeletingId] = useState(null);
-  const [pinningId, setPinningId] = useState(null);
-  const [pendingDelete, setPendingDelete] = useState(null);
-  const [importFilter, setImportFilter] = useState('all');
   const [saved, setSaved] = useState(null);
   const [over, setOver] = useState(false);
 
@@ -153,24 +149,7 @@ export default function ImportPage() {
     }
   }
 
-  async function togglePin(imp) {
-    setPinningId(imp.id);
-    setErr('');
-    try {
-      await sendJson('/api/imports/' + imp.id, 'PATCH', { pinned: !imp.pinned });
-      imports.reload();
-    } catch (e) {
-      setErr('Could not update pin: ' + e.message);
-    } finally {
-      setPinningId(null);
-    }
-  }
-
   async function removeImport(id, fileName) {
-    if (adminPinEnabled) {
-      setPendingDelete({ id, fileName });
-      return;
-    }
     if (!window.confirm(`Delete import #${id} (${fileName}) and all its bot snapshots?`)) return;
     setDeletingId(id);
     setErr('');
@@ -185,42 +164,8 @@ export default function ImportPage() {
     }
   }
 
-  async function confirmPinDelete(pin) {
-    if (!pendingDelete) return;
-    const { id } = pendingDelete;
-    setDeletingId(id);
-    setErr('');
-    try {
-      await sendJson('/api/imports/' + id, 'DELETE', undefined, { headers: { 'x-admin-pin': pin } });
-      setPendingDelete(null);
-      imports.reload();
-      latest.reload();
-    } finally {
-      setDeletingId(null);
-    }
-  }
-
   const c = model ? model.counts : null;
   const list = imports.data || [];
-  const adminPinEnabled = Boolean(settings.data?.adminPinEnabled);
-  const pinUnprotected = Boolean(settings.data && !settings.data.adminPinEnabled);
-  const importFilterCounts = useMemo(() => {
-    let manual = 0;
-    let autoSync = 0;
-    let pinned = 0;
-    for (const i of list) {
-      if (i.source === 'auto-sync') autoSync++;
-      else manual++;
-      if (i.pinned) pinned++;
-    }
-    return { all: list.length, manual, autoSync, pinned };
-  }, [list]);
-  const filteredList = useMemo(() => {
-    if (importFilter === 'manual') return list.filter((i) => i.source !== 'auto-sync');
-    if (importFilter === 'auto-sync') return list.filter((i) => i.source === 'auto-sync');
-    if (importFilter === 'pinned') return list.filter((i) => Boolean(i.pinned));
-    return list;
-  }, [list, importFilter]);
   const syncPct = syncJob && syncJob.totalBots
     ? Math.min(99, Math.round((syncJob.processedBots / syncJob.totalBots) * 100))
     : null;
@@ -402,19 +347,10 @@ export default function ImportPage() {
       <Msg kind="err">{err || settings.error || imports.error}</Msg>
       {saved ? (
         <Msg kind="ok">
-          {saved.deduplicated ? (
-            <>
-              No changes detected — kept import #{saved.id} and updated lastCheckedAt.{' '}
-              <Link href="/">Open the dashboard</Link>
-            </>
-          ) : (
-            <>
-              Saved as import #{saved.id}.{' '}
-              {saved.diffSummary ? saved.diffSummary.changedBots + ' bots changed, ' + saved.diffSummary.added + ' new. ' : 'This is the first import. '}
-              <Link href="/">Open the dashboard</Link>
-              {saved.previousId ? <> · <Link href={'/history?from=' + saved.previousId + '&to=' + saved.id}>See what changed</Link></> : null}
-            </>
-          )}
+          Saved as import #{saved.id}.{' '}
+          {saved.diffSummary ? saved.diffSummary.changedBots + ' bots changed, ' + saved.diffSummary.added + ' new. ' : 'This is the first import. '}
+          <Link href="/">Open the dashboard</Link>
+          {saved.previousId ? <> · <Link href={'/history?from=' + saved.previousId + '&to=' + saved.id}>See what changed</Link></> : null}
         </Msg>
       ) : null}
 
@@ -450,46 +386,16 @@ export default function ImportPage() {
       <section className="sec v2-card" style={{ padding: 14 }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
           <h2>Saved imports ({list.length})</h2>
-          <span className="muted" style={{ fontSize: 12 }}>
-            Retention: keeps all imports from last 3 days, 1 latest per day up to 90 days, removes older than 90 days (pinned never deleted).
-          </span>
+          <span className="muted" style={{ fontSize: 12 }}>Last 30 imports are kept automatically.</span>
         </div>
-
-        {pinUnprotected ? (
-          <div className="warn-banner" role="status" style={{ marginTop: 8 }}>
-            <strong>Warning:</strong> <span className="mono">ADMIN_PIN</span> is not set — deleting imports is currently unprotected.
-          </div>
-        ) : null}
-
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center', marginTop: 10 }}>
-          <div className="v2-seg" role="group" aria-label="Filter saved imports">
-            <button type="button" className={importFilter === 'all' ? 'active' : ''} onClick={() => setImportFilter('all')}>
-              All ({importFilterCounts.all})
-            </button>
-            <button type="button" className={importFilter === 'manual' ? 'active' : ''} onClick={() => setImportFilter('manual')}>
-              Manual ({importFilterCounts.manual})
-            </button>
-            <button type="button" className={importFilter === 'auto-sync' ? 'active' : ''} onClick={() => setImportFilter('auto-sync')}>
-              Auto-sync ({importFilterCounts.autoSync})
-            </button>
-            <button type="button" className={importFilter === 'pinned' ? 'active' : ''} onClick={() => setImportFilter('pinned')}>
-              Pinned ({importFilterCounts.pinned})
-            </button>
-          </div>
-        </div>
-
         {list.length === 0 ? (
-          <p className="muted" style={{ marginTop: 10 }}>No saved imports yet.</p>
-        ) : filteredList.length === 0 ? (
-          <p className="muted" style={{ marginTop: 10 }}>No imports match the selected filter.</p>
+          <p className="muted">No saved imports yet.</p>
         ) : (
-          <div className="tablewrap" style={{ marginTop: 8 }}>
+          <div className="tablewrap">
             <table>
               <thead>
                 <tr>
-                  <th>Pin</th>
                   <th>#</th>
-                  <th>Source</th>
                   <th>File</th>
                   <th>Imported</th>
                   <th>Bots</th>
@@ -498,70 +404,31 @@ export default function ImportPage() {
                 </tr>
               </thead>
               <tbody>
-                {filteredList.map((i) => {
-                  const isAuto = i.source === 'auto-sync';
-                  return (
-                    <tr key={i.id}>
-                      <td>
-                        <button
-                          type="button"
-                          className={`pin-icon-btn${i.pinned ? ' is-pinned' : ''}`}
-                          disabled={pinningId === i.id}
-                          onClick={() => togglePin(i)}
-                          title={i.pinned ? 'Unpin import' : 'Pin import (protected from retention cleanup)'}
-                          aria-label={i.pinned ? `Unpin import #${i.id}` : `Pin import #${i.id}`}
-                          aria-pressed={Boolean(i.pinned)}
-                        >
-                          <svg width="13" height="13" viewBox="0 0 24 24" fill={i.pinned ? 'currentColor' : 'none'} stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                            <path d="M12 17v5" />
-                            <path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z" />
-                          </svg>
-                        </button>
-                      </td>
-                      <td className="bold">{i.id}</td>
-                      <td>
-                        <span className={`v2-badge ${isAuto ? 'b-ok' : 'b-neu'}`}>
-                          {isAuto ? 'Auto-sync' : 'Manual'}
-                        </span>
-                      </td>
-                      <td className="mono">{i.fileName}</td>
-                      <td>
-                        <div>{fmtDate(i.createdAt)}</div>
-                        {i.lastCheckedAt ? (
-                          <div className="muted" style={{ fontSize: 11 }}>Checked: {fmtDate(i.lastCheckedAt)}</div>
-                        ) : null}
-                      </td>
-                      <td>{i.botCount}</td>
-                      <td>{i.note || '—'}</td>
-                      <td style={{ display: 'flex', gap: 8 }}>
-                        <Link className="btn small" href={'/?import=' + i.id}>Open</Link>
-                        <button
-                          type="button"
-                          className="small danger"
-                          disabled={deletingId === i.id}
-                          onClick={() => removeImport(i.id, i.fileName)}
-                        >
-                          {deletingId === i.id ? 'Deleting…' : 'Delete'}
-                        </button>
-                      </td>
-                    </tr>
-                  );
-                })}
+                {list.map((i) => (
+                  <tr key={i.id}>
+                    <td className="bold">{i.id}</td>
+                    <td className="mono">{i.fileName}</td>
+                    <td>{fmtDate(i.createdAt)}</td>
+                    <td>{i.botCount}</td>
+                    <td>{i.note || '—'}</td>
+                    <td style={{ display: 'flex', gap: 8 }}>
+                      <Link className="btn small" href={'/?import=' + i.id}>Open</Link>
+                      <button
+                        type="button"
+                        className="small danger"
+                        disabled={deletingId === i.id}
+                        onClick={() => removeImport(i.id, i.fileName)}
+                      >
+                        {deletingId === i.id ? 'Deleting…' : 'Delete'}
+                      </button>
+                    </td>
+                  </tr>
+                ))}
               </tbody>
             </table>
           </div>
         )}
       </section>
-
-      <AdminPinModal
-        open={Boolean(pendingDelete)}
-        title={pendingDelete ? `Delete import #${pendingDelete.id}?` : 'Delete import'}
-        description={pendingDelete ? `Enter ADMIN_PIN to permanently delete "${pendingDelete.fileName}" and its bot snapshots.` : ''}
-        confirmLabel="Delete import"
-        confirmDanger
-        onCancel={() => setPendingDelete(null)}
-        onSubmit={confirmPinDelete}
-      />
     </>
   );
 }

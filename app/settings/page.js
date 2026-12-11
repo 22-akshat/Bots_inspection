@@ -1,6 +1,5 @@
 'use client';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import AdminPinModal from '@/components/AdminPinModal';
 import { useBaselines } from '@/components/BaselineContext';
 import { Msg } from '@/components/ui';
 import {
@@ -97,7 +96,6 @@ export default function Settings() {
   const [editTab, setEditTab] = useState('HTM');
   const [saveNote, setSaveNote] = useState('');
   const [savingBase, setSavingBase] = useState(false);
-  const [pendingBaselineOp, setPendingBaselineOp] = useState(null);
 
   // Menu & inline action state
   const [menuOpen, setMenuOpen] = useState(false);
@@ -355,34 +353,20 @@ export default function Settings() {
   }, [excelCols, colSearch, colFilter, selectedSet]);
   const shownCols = filteredCols.slice(0, limit);
 
-  async function executeBaselineAction(payload, okText, pin = '', rethrowOnAuth = false) {
+  async function runBaselineAction(payload, okText) {
     setMsg(null);
     setSavingBase(true);
     try {
-      const opts = pin ? { headers: { 'x-admin-pin': pin } } : undefined;
-      const nextStore = await sendJson('/api/baselines', 'POST', payload, opts);
+      const nextStore = await sendJson('/api/baselines', 'POST', payload);
       setBaselinesStoreLocal(nextStore);
       setMsg({ kind: 'ok', text: okText });
       return nextStore;
     } catch (e) {
-      if (rethrowOnAuth && (e?.code === 'PIN_INVALID' || e?.code === 'PIN_LOCKED' || e?.code === 'PIN_REQUIRED')) {
-        throw e;
-      }
       setMsg({ kind: 'err', text: e.message });
       return null;
     } finally {
       setSavingBase(false);
     }
-  }
-
-  async function runBaselineAction(payload, okText, onSuccess = null) {
-    if (s.data?.adminPinEnabled) {
-      setPendingBaselineOp({ payload, okText, onSuccess });
-      return null;
-    }
-    const nextStore = await executeBaselineAction(payload, okText);
-    if (nextStore && onSuccess) onSuccess(nextStore);
-    return nextStore;
   }
 
   function onFillFromFleet() {
@@ -434,10 +418,7 @@ export default function Settings() {
       const parsed = JSON.parse(text);
       const nextStore = await runBaselineAction(
         { action: 'importJson', baseline: parsed, activate: false },
-        `Imported baseline "${parsed.name || file.name}".`,
-        (ns) => {
-          if (ns && ns.items.length) setEditId(ns.items[ns.items.length - 1].id);
-        }
+        `Imported baseline "${parsed.name || file.name}".`
       );
       if (nextStore && nextStore.items.length) {
         setEditId(nextStore.items[nextStore.items.length - 1].id);
@@ -557,15 +538,8 @@ export default function Settings() {
     (ex) => !ex.column || isColumnApplicableToType(ex.column, editTab, fwBaselineCtx)
   );
 
-  const pinUnprotected = Boolean(s.data && !s.data.adminPinEnabled);
-
   return (
     <div className="bs-page">
-      {pinUnprotected ? (
-        <div className="warn-banner" role="status">
-          <strong>Warning:</strong> <span className="mono">ADMIN_PIN</span> is not set — saving or modifying baselines is currently unprotected.
-        </div>
-      ) : null}
       {/* 1. TOP BAR (one row) */}
       <header className="v2-card bs-topbar">
         <div className="bs-topbar-left">
@@ -665,13 +639,11 @@ export default function Settings() {
                       disabled={savingBase}
                       onClick={async () => {
                         setMenuOpen(false);
-                        await runBaselineAction(
+                        const next = await runBaselineAction(
                           { action: 'duplicate', id: currentBaseline.id },
-                          `Duplicated "${currentBaseline.name}".`,
-                          (next) => {
-                            if (next && next.items.length) setEditId(next.items[next.items.length - 1].id);
-                          }
+                          `Duplicated "${currentBaseline.name}".`
                         );
+                        if (next && next.items.length) setEditId(next.items[next.items.length - 1].id);
                       }}
                     >
                       Duplicate
@@ -727,13 +699,11 @@ export default function Settings() {
                       setMenuOpen(false);
                       setMenuMode('list');
                       const blank = createBlankTypeBaseline();
-                      await runBaselineAction(
+                      const next = await runBaselineAction(
                         { action: 'create', name, htm: blank, vtm: blank },
-                        `Created empty baseline "${name}".`,
-                        (next) => {
-                          if (next && next.items.length) setEditId(next.items[next.items.length - 1].id);
-                        }
+                        `Created empty baseline "${name}".`
                       );
+                      if (next && next.items.length) setEditId(next.items[next.items.length - 1].id);
                     }}
                   >
                     <label className="bs-menu-form-label" htmlFor="bs-new-name">New baseline name</label>
@@ -1771,29 +1741,13 @@ export default function Settings() {
             disabled={dirtyCount === 0 || savingBase || hasValidationErrors}
             onClick={() => runBaselineAction(
               { action: 'update', id: currentBaseline.id, name: editName, htm: editHtm, vtm: editVtm, note: saveNote },
-              `Saved baseline "${editName}".`,
-              () => setSaveNote('')
-            )}
+              `Saved baseline "${editName}".`
+            ).then((ok) => { if (ok) setSaveNote(''); })}
           >
             {savingBase ? 'Saving…' : 'Save baseline'}
           </button>
         </div>
       </div>
-
-      <AdminPinModal
-        open={Boolean(pendingBaselineOp)}
-        title="Confirm baseline change"
-        description="Enter ADMIN_PIN to save or modify baselines."
-        confirmLabel="Confirm & Save"
-        onCancel={() => setPendingBaselineOp(null)}
-        onSubmit={async (pin) => {
-          if (!pendingBaselineOp) return;
-          const { payload, okText, onSuccess } = pendingBaselineOp;
-          const res = await executeBaselineAction(payload, okText, pin, true);
-          setPendingBaselineOp(null);
-          if (res && onSuccess) onSuccess(res);
-        }}
-      />
     </div>
   );
 }

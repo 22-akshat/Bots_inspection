@@ -835,12 +835,6 @@ input[type="password"],input[type="number"]{font:inherit;font-size:12.5px;paddin
 .sum-card-compact{display:flex;flex-direction:column}
 .sum-card-compact.clickable:hover{border-color:var(--accent)}
 .sum-card-compact.selected{border-color:var(--accent);outline:2px solid var(--accent);outline-offset:-1px}
-.pin-modal{position:fixed;top:50%;left:50%;transform:translate(-50%,-50%);width:min(400px,92vw);z-index:70;box-shadow:0 14px 36px rgba(0,0,0,.35)}
-.pin-modal-body{padding:14px 16px;display:flex;flex-direction:column;gap:10px}
-.pin-icon-btn{display:inline-flex;align-items:center;justify-content:center;padding:3px 7px;border-radius:6px;border:1px solid var(--line);background:var(--bg);color:var(--muted);cursor:pointer;font-size:13px;line-height:1}
-.pin-icon-btn:hover{border-color:var(--accent);color:var(--fg)}
-.pin-icon-btn.is-pinned{border-color:var(--accent);background:color-mix(in srgb,var(--accent) 14%,transparent);color:var(--accent)}
-.warn-banner{padding:9px 12px;border-radius:8px;border:1px solid var(--warn-bd);background:var(--warn-bg);color:var(--warn);font-size:12.5px}
 .sum-card-head{padding:6px 10px;gap:6px}
 .sum-card-sub{font-size:10.5px;line-height:1.25;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:260px}
 .sum-card-body{padding:8px 10px;gap:6px;flex:1}

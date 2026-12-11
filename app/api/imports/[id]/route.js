@@ -1,7 +1,6 @@
 import { prisma } from '@/lib/db';
-import { verifyAdminPin } from '@/lib/admin-pin';
 import { handle } from '@/lib/http';
-import { getImport, deleteImport, toggleImportPinned } from '@/lib/service';
+import { getImport, deleteImport } from '@/lib/service';
 
 export const dynamic = 'force-dynamic';
 
@@ -11,12 +10,4 @@ export const GET = handle(async (req, { params }) => {
   return res;
 });
 
-export const PATCH = handle(async (req, { params }) => {
-  const body = await req.json().catch(() => ({}));
-  return toggleImportPinned(prisma, params.id, body?.pinned);
-});
-
-export const DELETE = handle(async (req, { params }) => {
-  verifyAdminPin(req);
-  return deleteImport(prisma, params.id);
-});
+export const DELETE = handle((req, { params }) => deleteImport(prisma, params.id));

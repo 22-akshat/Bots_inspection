@@ -8,5 +8,5 @@ export const GET = handle(() => listImports(prisma));
 
 export const POST = handle(async (req) => {
   const body = await req.json();
-  return createImport(prisma, { ...body, source: 'manual', dedupe: false });
+  return createImport(prisma, body);
 });
