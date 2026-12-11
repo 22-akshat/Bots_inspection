@@ -9,7 +9,6 @@ import {
   OBS_ERROR_KEY,
   buildTypeSummary,
   cleanFieldValue,
-  driftBucket,
   lidarKeysFor,
   lidarTupleForBot,
   numFieldValue,
@@ -32,9 +31,14 @@ function toneBadgeCls(tone) {
   return 'b-unk';
 }
 
-function CardShell({ title, subtitle, badgeText, badgeTone = 'b-neu', children }) {
+function CardShell({ title, subtitle, badgeText, badgeTone = 'b-neu', onClick = null, selected = false, clickTitle = '', children }) {
   return (
-    <article className="v2-card sum-card-compact">
+    <article
+      className={`v2-card sum-card-compact${onClick ? ' clickable' : ''}${selected ? ' selected' : ''}`}
+      onClick={onClick || undefined}
+      title={clickTitle || undefined}
+      style={onClick ? { cursor: 'pointer' } : undefined}
+    >
       <div className="v2-card-head sum-card-head">
         <div style={{ minWidth: 0 }}>
           <div className="v2-card-title" style={{ fontSize: 12.5 }}>{title}</div>
@@ -389,38 +393,121 @@ function PlcDonutCard({ plc, activeChartIds, onSelectPlc }) {
   );
 }
 
-function TimeCard({ time, activeChartIds, onSelectDrift, onSelectNtp }) {
-  const highDrift = time.drift.find((d) => d.key === 'high')?.count || 0;
-  const ntpNo = time.ntp.find((n) => n.key === 'no')?.count || 0;
+function TimeCard({ time, activeChartIds, onSelectStatus }) {
+  const total = Math.max(1, time.total || 0);
+  const segs = [
+    { key: 'correct', label: 'Correct', count: time.correct || 0, color: 'var(--ok)' },
+    { key: 'wrong', label: 'Wrong', count: time.wrong || 0, color: 'var(--crit)' },
+    { key: 'not_reported', label: 'Not reported', count: time.notReported || 0, color: 'var(--warn)' },
+  ];
+  const radius = 25;
+  const circ = 2 * Math.PI * radius;
+  let offset = 0;
+  const arcs = segs.filter((s) => s.count > 0).map((s) => {
+    const len = (s.count / total) * circ;
+    const arc = { ...s, len, offset };
+    offset += len;
+    return arc;
+  });
+  const correctPct = time.total ? Math.round((time.correct / time.total) * 100) : 0;
+  const badgeText = time.missingAll
+    ? 'No data'
+    : (time.wrong > 0 ? `${time.wrong} wrong` : (time.notReported > 0 ? `${time.notReported} not rep` : 'all correct'));
+  const badgeTone = time.missingAll
+    ? 'b-unk'
+    : (time.wrong > 0 ? 'b-bad' : (time.notReported > 0 ? 'b-warn' : 'b-ok'));
+  const fmtDrift = (d) => (d === null || d === undefined ? '—' : `${d > 0 ? `+${d}` : d} s`);
+
   return (
     <CardShell
       title="Time of bot"
-      subtitle="Clock drift (time_drift_sec) & NTP sync"
-      badgeText={time.missingAll ? 'No data' : (highDrift || ntpNo ? `${highDrift + ntpNo} issue` : 'synced')}
-      badgeTone={time.missingAll ? 'b-unk' : (highDrift || ntpNo ? 'b-bad' : 'b-ok')}
+      subtitle={`NTP yes & |drift| ≤ ${time.toleranceSec}s (click card for Wrong bots)`}
+      badgeText={badgeText}
+      badgeTone={badgeTone}
+      selected={activeChartIds.has('time-wrong')}
+      clickTitle="Click card to filter Wrong time bots in table"
+      onClick={!time.missingAll ? (e) => {
+        if (e.target.closest('button')) return;
+        onSelectStatus('wrong');
+      } : null}
     >
       {time.missingAll ? (
         <MissingDataNotice keys={time.missingKeys} />
       ) : (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-          <BarRows
-            items={time.drift}
-            isItemSelected={(it) => activeChartIds.has(`drift-${it.key}`)}
-            onClickItem={(it) => onSelectDrift(it.key)}
-          />
-          <div className="sum-stat-pills">
-            {time.ntp.map((n) => (
-              <button
-                key={n.key}
-                type="button"
-                className={`sum-mini-pill tone-${n.tone}${activeChartIds.has(`ntp-${n.key}`) ? ' selected' : ''}`}
-                onClick={() => onSelectNtp(n.key)}
-              >
-                <span>{n.label}</span>
-                <strong>{n.count}</strong>
-              </button>
-            ))}
+          <div className="sum-donut-wrap" style={{ padding: 0, gap: 10 }}>
+            <svg width="70" height="70" viewBox="0 0 70 70" role="img" aria-label={`Time of bot: ${correctPct}% correct`}>
+              <circle cx="35" cy="35" r={radius} fill="none" stroke="var(--surface-2)" strokeWidth="10" />
+              <g transform="rotate(-90 35 35)">
+                {arcs.map((a) => (
+                  <circle
+                    key={a.key}
+                    cx="35"
+                    cy="35"
+                    r={radius}
+                    fill="none"
+                    stroke={a.color}
+                    strokeWidth="10"
+                    strokeDasharray={`${a.len} ${circ}`}
+                    strokeDashoffset={-a.offset}
+                    style={{ cursor: 'pointer' }}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onSelectStatus(a.key);
+                    }}
+                  />
+                ))}
+              </g>
+              <text x="35" y="34" textAnchor="middle" fill="var(--fg)" fontSize="13" fontWeight="700">{correctPct}%</text>
+              <text x="35" y="45" textAnchor="middle" fill="var(--muted)" fontSize="8.5">ok</text>
+            </svg>
+            <div className="sum-donut-legend" style={{ minWidth: 110, gap: 3 }}>
+              {segs.map((s) => (
+                <button
+                  key={s.key}
+                  type="button"
+                  className={`sum-legend-item${activeChartIds.has(`time-${s.key}`) ? ' selected' : ''}`}
+                  style={{ padding: '2px 7px', fontSize: 11.5 }}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onSelectStatus(s.key);
+                  }}
+                >
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                    <span className="sum-legend-dot" style={{ background: s.color }} />
+                    <span>{s.label}</span>
+                  </span>
+                  <strong className="mono">{s.count}</strong>
+                </button>
+              ))}
+            </div>
           </div>
+
+          {time.wrongBots.length === 0 ? (
+            <div style={{ fontSize: 11.5, color: 'var(--ok)', fontWeight: 600 }}>
+              No wrong-time bots (within ±{time.toleranceSec}s{time.requireNtp ? ' & NTP yes' : ''}).
+            </div>
+          ) : (
+            <div style={{ maxHeight: 78, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 3 }}>
+              {time.wrongBots.map((wb) => (
+                <button
+                  key={wb.id}
+                  type="button"
+                  className={`v2-bar-row sum-bar-row clickable${activeChartIds.has('time-wrong') ? ' selected' : ''}`}
+                  style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6, padding: '2px 6px' }}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onSelectStatus('wrong');
+                  }}
+                  title={`Bot ${wb.id}: drift ${fmtDrift(wb.drift)}, NTP ${wb.ntp} — click to filter Wrong bots`}
+                >
+                  <span className="mono bold" style={{ fontSize: 11.5 }}>Bot {wb.id}</span>
+                  <span className="mono" style={{ fontSize: 11, color: 'var(--crit)' }}>{fmtDrift(wb.drift)}</span>
+                  <span className="mono muted" style={{ fontSize: 11 }}>NTP: {wb.ntp}</span>
+                </button>
+              ))}
+            </div>
+          )}
         </div>
       )}
     </CardShell>
@@ -632,27 +719,13 @@ export default function FleetSummarySection({
     <TimeCard
       time={s.time}
       activeChartIds={activeChartIds}
-      onSelectDrift={(bk) => emit({
+      onSelectStatus={(statusKey) => emit({
         kind: 'chart',
-        group: 'drift',
-        key: `drift-${bk}`,
-        filterText: `Clock drift = ${bk}`,
+        group: 'time',
+        key: `time-${statusKey}`,
+        filterText: `Time = ${statusKey === 'not_reported' ? 'Not reported' : (statusKey === 'wrong' ? 'Wrong' : 'Correct')}`,
         spotlightCols: ['bot_time_local', 'time_drift_sec', 'ntp_synced'],
-        predicate: (b) => !b.is_dead && driftBucket(numFieldValue(b.raw_row?.time_drift_sec)) === bk,
-      })}
-      onSelectNtp={(key) => emit({
-        kind: 'chart',
-        group: 'ntp',
-        key: `ntp-${key}`,
-        filterText: `NTP = ${key}`,
-        spotlightCols: ['bot_time_local', 'time_drift_sec', 'ntp_synced'],
-        predicate: (b) => {
-          if (b.is_dead) return false;
-          const v = (cleanFieldValue(b.raw_row?.ntp_synced) || '').toLowerCase();
-          if (key === 'yes') return v === 'yes';
-          if (key === 'no') return v === 'no';
-          return v !== 'yes' && v !== 'no';
-        },
+        predicate: (b) => !b.is_dead && b.time_status === statusKey,
       })}
     />
   );

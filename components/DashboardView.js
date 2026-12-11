@@ -599,8 +599,17 @@ export default function DashboardView({
       const tChk = bot.checks?.time;
       const tip = tChk ? tChk.detail : undefined;
       if (bot.no_live_data) return badge('— n/a', 'b-unk');
-      if (tChk?.status === 'mismatch') return badge(`✕ ${val}`, 'b-bad', tip);
-      return <span className="mono" title={tip}>{val}</span>;
+      const statusBadge = bot.time_status === 'wrong'
+        ? <span className="v2-badge b-bad"><span aria-hidden="true">✕</span> Wrong</span>
+        : (bot.time_status === 'not_reported'
+          ? <span className="v2-badge b-warn"><span aria-hidden="true">—</span> n/a</span>
+          : <span className="v2-badge b-ok"><span aria-hidden="true">✓</span> Correct</span>);
+      return (
+        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }} title={tip}>
+          {statusBadge}
+          {val && val !== 'unknown' ? <span className="mono">{val}</span> : null}
+        </span>
+      );
     }
     if (col === 'ntp_synced') {
       if (bot.no_live_data) return badge('— n/a', 'b-unk');
@@ -656,8 +665,8 @@ export default function DashboardView({
       const n = Number(val);
       if (Number.isFinite(n)) {
         const txt = `${n > 0 ? `+${n}` : n} s`;
-        if (Math.abs(n) > 30) return badge(`✕ ${txt}`, 'b-bad', 'Clock drift > 30s');
-        if (Math.abs(n) > 5) return badge(txt, 'b-warn', 'Clock drift 5–30s');
+        const tol = effectiveThresholds.clockDriftWarn;
+        if (Math.abs(n) > tol) return badge(`✕ ${txt}`, 'b-bad', `Clock drift exceeds ±${tol}s`);
         return <span className="mono">{txt}</span>;
       }
     }

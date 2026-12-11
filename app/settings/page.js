@@ -1140,7 +1140,7 @@ export default function Settings() {
             <div className="bs-field">
               <div className="bs-field-label-row">
                 <label htmlFor="bs-time-tol" className="bs-field-label">Max time difference</label>
-                <InfoTip text="bot_time_utc · collected_at" />
+                <InfoTip text="time_drift_sec · ntp_synced" />
               </div>
               <div className="bs-input-row">
                 <input
@@ -1161,7 +1161,7 @@ export default function Settings() {
                 <span className="bs-unit">seconds</span>
               </div>
               {timeTolErr ? <div className="bs-err-msg">{timeTolErr}</div> : null}
-              <div className="bs-hint">Bots whose clock drifts further than this from collection time are flagged.</div>
+              <div className="bs-hint">Bots with |time_drift_sec| above this limit (or NTP not synced) are marked Wrong.</div>
             </div>
 
             <div className="bs-field">

@@ -941,8 +941,8 @@ export default function TableSettingsDrawer({
               <div className="ts-thresh-preview" role="status">
                 <span className="ts-preview-dot" aria-hidden="true" />
                 <span>
-                  Bots above <strong>{thresholds.cpuTempCrit} °C</strong> CPU temp, <strong>{thresholds.ramCrit}%</strong> RAM, or <strong>{thresholds.diskCrit}%</strong> disk will be marked red
-                  {' '}(amber above <strong>{thresholds.cpuTempWarn} °C</strong> CPU, <strong>{thresholds.ramWarn}%</strong> RAM, <strong>{thresholds.diskWarn}%</strong> disk, or <strong>±{thresholds.clockDriftWarn} s</strong> clock drift).
+                  Bots above <strong>{thresholds.cpuTempCrit} °C</strong> CPU temp, <strong>{thresholds.ramCrit}%</strong> RAM, <strong>{thresholds.diskCrit}%</strong> disk, or <strong>±{thresholds.clockDriftWarn} s</strong> clock drift will be marked red
+                  {' '}(amber above <strong>{thresholds.cpuTempWarn} °C</strong> CPU, <strong>{thresholds.ramWarn}%</strong> RAM, or <strong>{thresholds.diskWarn}%</strong> disk).
                 </span>
               </div>
             </div>

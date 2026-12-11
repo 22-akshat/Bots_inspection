@@ -833,6 +833,8 @@ input[type="password"],input[type="number"]{font:inherit;font-size:12.5px;paddin
 @media (max-width:1080px){.sum-cards-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media (max-width:680px){.sum-cards-grid{grid-template-columns:1fr}}
 .sum-card-compact{display:flex;flex-direction:column}
+.sum-card-compact.clickable:hover{border-color:var(--accent)}
+.sum-card-compact.selected{border-color:var(--accent);outline:2px solid var(--accent);outline-offset:-1px}
 .sum-card-head{padding:6px 10px;gap:6px}
 .sum-card-sub{font-size:10.5px;line-height:1.25;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:260px}
 .sum-card-body{padding:8px 10px;gap:6px;flex:1}
