@@ -505,10 +505,10 @@ export default function Settings() {
     setActiveCfg((p) => ({ ...p, fwVersions: saved.fwVersions }));
   }
 
-  function handleLoadBaseline10Fw() {
+  function handleResetFwToDefault() {
     const def = emptyTypeBaseline(editTab);
     setActiveCfg((p) => ({ ...p, fwVersions: def.fwVersions }));
-    setMsg({ kind: 'ok', text: `Loaded built-in Baseline 1.0 firmware list for ${editTab}. Review changes and click Save to apply.` });
+    setMsg({ kind: 'ok', text: `Reset ${editTab} firmware list to built-in default (Baseline 1.0). Review changes and click Save to apply.` });
   }
 
   if (s.error) return <Msg kind="err">{s.error}</Msg>;
@@ -889,10 +889,10 @@ export default function Settings() {
               <button
                 type="button"
                 className="small"
-                onClick={handleLoadBaseline10Fw}
-                title={`Load built-in Baseline 1.0 firmware list for ${editTab}`}
+                onClick={handleResetFwToDefault}
+                title={`Reset ${editTab} firmware list to built-in default (Baseline 1.0)`}
               >
-                Load Baseline 1.0
+                Reset to default
               </button>
               <button
                 type="button"
