@@ -597,6 +597,8 @@ export default function FleetSummarySection({
   summary = null,
   activeVda,
   activeChartIds = new Set(),
+  showDeadBots = true,
+  onRevealDeadBots = null,
   onSelectTableFilter,
 }) {
   const computed = useMemo(
@@ -756,8 +758,39 @@ export default function FleetSummarySection({
       <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
           <h2 style={{ fontSize: 15 }}>{typeFilter} Fleet Summary</h2>
-          <span className="v2-badge b-ok">{s.reachableCount} reachable</span>
-          <span className={`v2-badge ${s.deadCount ? 'b-unk' : 'b-neu'}`}>Dead: {s.deadCount}</span>
+          <span className="v2-badge b-ok">{s.reachableCount} / {s.totalCount} reachable</span>
+          {showDeadBots ? (
+            <button
+              type="button"
+              className={`sum-mini-pill${activeChartIds.has('dead-only') ? ' selected' : ''}`}
+              disabled={s.deadCount === 0}
+              onClick={() => emit({
+                kind: 'chart',
+                group: 'dead',
+                key: 'dead-only',
+                filterText: 'Dead bots only',
+                spotlightCols: ['ip', 'vda_version'],
+                includesDead: true,
+                predicate: (b) => Boolean(b.is_dead),
+              })}
+              title={s.deadCount ? 'Click to filter dead bots in table' : 'No dead bots'}
+            >
+              <span>Dead</span>
+              <strong>{s.deadCount}</strong>
+            </button>
+          ) : (
+            s.deadCount > 0 ? (
+              <button
+                type="button"
+                className="v2-badge b-unk"
+                style={{ cursor: 'pointer' }}
+                onClick={onRevealDeadBots || undefined}
+                title="Click to turn Show dead bots back on"
+              >
+                {s.deadCount} dead bot{s.deadCount === 1 ? '' : 's'} hidden
+              </button>
+            ) : null
+          )}
           <span className="muted" style={{ fontSize: 12 }}>Dead bots are excluded from chart counts. Click any bar/slice to filter table below.</span>
         </div>
       </div>

@@ -34,6 +34,7 @@ const LS_DISK_KEY = 'bfc_disk_thresh_v2';
 const LS_RAM_KEY = 'bfc_ram_thresh_v2';
 const LS_THRESH_KEY = 'bfc_thresholds_v2';
 const LS_THRESH_PREFIX = 'bfc_thresholds_v2.';
+const LS_SHOW_DEAD_KEY = 'bfc_show_dead_bots_v2';
 
 function ensurePinnedCols(cols) {
   const seen = new Set(['id', 'type']);
@@ -144,6 +145,7 @@ export default function DashboardView({
   });
   const [selectedBotId, setSelectedBotId] = useState(null);
   const [columnsOpen, setColumnsOpen] = useState(false);
+  const [showDeadBots, setShowDeadBots] = useState(true);
 
   const tableCardRef = useRef(null);
   const topScrollRef = useRef(null);
@@ -200,6 +202,11 @@ export default function DashboardView({
         nextThreshByType[typ] = raw ? parseThreshObj(raw) : { ...legacyParsed };
       }
       setThresholdOverridesByType(nextThreshByType);
+
+      const savedShowDead = localStorage.getItem(LS_SHOW_DEAD_KEY);
+      if (savedShowDead === '0' || savedShowDead === 'false') {
+        setShowDeadBots(false);
+      }
     } catch {
       // ignore localStorage/URL errors
     }
@@ -301,14 +308,14 @@ export default function DashboardView({
   }, [fleet.bots]);
 
   const vdaOptions = useMemo(() => {
-    const scope = fleet.bots.filter((b) => typeFilter === 'all' || b.type === typeFilter);
+    const scope = fleet.bots.filter((b) => (typeFilter === 'all' || b.type === typeFilter) && (showDeadBots || !b.is_dead));
     const counts = new Map();
     for (const b of scope) counts.set(b.vda_version, (counts.get(b.vda_version) || 0) + 1);
     return {
       total: scope.length,
       items: [...counts.entries()].sort((a, b) => b[1] - a[1]),
     };
-  }, [fleet.bots, typeFilter]);
+  }, [fleet.bots, typeFilter, showDeadBots]);
 
   useEffect(() => {
     if (vdaFilter !== 'all' && vdaFilter !== '(blank)' && !vdaOptions.items.some(([v]) => v === vdaFilter)) {
@@ -342,6 +349,15 @@ export default function DashboardView({
 
   const activeChartIds = useMemo(() => new Set(chartFilters.map((f) => f.key)), [chartFilters]);
 
+  function handleToggleShowDeadBots(next) {
+    const val = Boolean(next);
+    setShowDeadBots(val);
+    try { localStorage.setItem(LS_SHOW_DEAD_KEY, val ? '1' : '0'); } catch {}
+    if (!val) {
+      setChartFilters((prev) => prev.filter((f) => f.group !== 'dead'));
+    }
+  }
+
   function handleSelectType(nextType) {
     setTypeFilter(nextType);
     setFwComp('');
@@ -357,6 +373,9 @@ export default function DashboardView({
 
   function handleSelectTableFilter(patch) {
     if (!patch) return;
+    if ((patch.includesDead || patch.group === 'dead') && !showDeadBots) {
+      handleToggleShowDeadBots(true);
+    }
     const alreadyActive = chartFilters.some((f) => f.key === patch.key);
     if (alreadyActive) {
       removeChartFilter(patch);
@@ -386,10 +405,16 @@ export default function DashboardView({
     }
   }
 
+  const hiddenDeadCount = useMemo(
+    () => (showDeadBots ? 0 : fleet.bots.filter((b) => (typeFilter === 'all' || b.type === typeFilter) && b.is_dead).length),
+    [showDeadBots, fleet.bots, typeFilter]
+  );
+
   // Single source of truth for KPIs + Compliance summary + downstream filtering
   const scopedBots = useMemo(
     () => fleet.bots.filter((b) => {
       if (typeFilter !== 'all' && b.type !== typeFilter) return false;
+      if (!showDeadBots && b.is_dead) return false;
       if (vdaFilter !== 'all') {
         if (vdaFilter === '(blank)') {
           if (b.vda_version && b.vda_version !== 'unknown') return false;
@@ -399,7 +424,7 @@ export default function DashboardView({
       }
       return true;
     }),
-    [fleet.bots, typeFilter, vdaFilter]
+    [fleet.bots, typeFilter, showDeadBots, vdaFilter]
   );
 
   const compSummary = useMemo(() => computeComplianceSummary(scopedBots), [scopedBots]);
@@ -775,6 +800,20 @@ export default function DashboardView({
           <button type="button" className={typeFilter === 'VTM' ? 'active' : ''} onClick={() => handleSelectType('VTM')}>VTM ({typeCounts.vtm})</button>
         </div>
 
+        <label className="v2-chk" style={{ marginLeft: 4 }} title="Show or hide dead bots (bot_status = dead_bot)">
+          <input
+            type="checkbox"
+            checked={showDeadBots}
+            onChange={(e) => handleToggleShowDeadBots(e.target.checked)}
+          />
+          <span>Show dead bots</span>
+        </label>
+        {!showDeadBots && hiddenDeadCount > 0 ? (
+          <span className="muted" style={{ fontSize: 12 }}>
+            {hiddenDeadCount} dead bot{hiddenDeadCount === 1 ? '' : 's'} hidden
+          </span>
+        ) : null}
+
         <div style={{ marginLeft: 'auto', display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}>
           {imports && onSelectImport ? (
             <select
@@ -817,6 +856,8 @@ export default function DashboardView({
         summary={typeSummary}
         activeVda={vdaFilter}
         activeChartIds={activeChartIds}
+        showDeadBots={showDeadBots}
+        onRevealDeadBots={() => handleToggleShowDeadBots(true)}
         onSelectTableFilter={handleSelectTableFilter}
       />
 
@@ -1361,7 +1402,7 @@ export default function DashboardView({
                           ))}
                         </div>
                       ) : null}
-                      {mt.dead_bots.length > 0 ? (
+                      {showDeadBots && mt.dead_bots.length > 0 ? (
                         <div style={{ marginTop: 6, fontSize: 12 }}>
                           <strong>Dead bots ({mt.dead_bots.length}):</strong>{' '}
                           {mt.dead_bots.map((b) => (
