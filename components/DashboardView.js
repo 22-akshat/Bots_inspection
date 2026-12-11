@@ -4,10 +4,17 @@ import Link from 'next/link';
 import { useBaselines } from './BaselineContext';
 import { BotDetailDrawer } from './BotDrawer';
 import FleetSummarySection from './FleetSummarySection';
+import HealthStrip from './HealthStrip';
 import InlineColumnsPanel from './InlineColumnsPanel';
 import { distributions } from '@/lib/analysis';
 import { FW_VERSIONS_PREFIX } from '@/lib/constants';
 import { DEFAULT_LOCAL_THRESHOLDS } from '@/lib/column-meta';
+import {
+  evalBotDiscrete,
+  evaluateBotHealthCheck,
+  evaluateTypeHealth,
+  sameDiscreteValue,
+} from '@/lib/health-rules';
 import {
   CAM_DIST_KEY,
   CAM_RECHECK_KEY,
@@ -339,6 +346,11 @@ export default function DashboardView({
     [typeFilter, fleet.bots, dist, fleet.baselines?.expected_by_type]
   );
 
+  const healthModel = useMemo(
+    () => evaluateTypeHealth(typeFilter, fleet.bots, typeSummary, fleet.baselines?.expected_by_type),
+    [typeFilter, fleet.bots, typeSummary, fleet.baselines?.expected_by_type]
+  );
+
   const lidarExpectedAxes = useMemo(() => {
     const parseAxes = (tupleStr) => (tupleStr ? tupleStr.split(',').map((s) => s.trim()) : null);
     return {
@@ -348,6 +360,10 @@ export default function DashboardView({
   }, [typeSummary.lidar]);
 
   const activeChartIds = useMemo(() => new Set(chartFilters.map((f) => f.key)), [chartFilters]);
+  const activeHealthFilter = useMemo(
+    () => chartFilters.find((f) => f.group === 'health-chip') || null,
+    [chartFilters]
+  );
 
   function handleToggleShowDeadBots(next) {
     const val = Boolean(next);
@@ -383,26 +399,105 @@ export default function DashboardView({
     }
 
     setChartFilters((prev) => {
-      const idx = prev.findIndex((f) => f.group === patch.group);
+      const cleaned = prev.filter((f) => {
+        if (patch.group === 'dead' && f.group === 'health-chip') return false;
+        if (patch.group === 'health-chip' && f.group === 'dead') return false;
+        return true;
+      });
+      const idx = cleaned.findIndex((f) => f.group === patch.group);
       if (idx >= 0) {
-        const next = [...prev];
+        const next = [...cleaned];
         next[idx] = patch;
         return next;
       }
-      return [...prev, patch];
+      return [...cleaned, patch];
     });
 
     if (patch.kind === 'vda') setVdaFilter(patch.vda);
     if (patch.kind === 'fwComp') setFwComp(patch.fwComp);
     setActiveTab('all');
 
-    if (tableCardRef.current) {
+    if (patch.scrollToChartId) {
+      const el = document.getElementById(patch.scrollToChartId);
+      if (el) {
+        el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }
+    } else if (!patch.noScroll && tableCardRef.current) {
       tableCardRef.current.scrollIntoView({ behavior: 'smooth', block: 'start' });
     }
     const firstFocusCol = (patch.spotlightCols || []).find((c) => catalogForTypeMap.has(c)) || null;
     if (firstFocusCol) {
       setFocusColReq({ col: firstFocusCol, nonce: Date.now() });
     }
+  }
+
+  function handleClickHealthChip({ check, filterStatus, filterKey, chartDomId }) {
+    const expForType = fleet.baselines?.expected_by_type?.[typeFilter] || {};
+    const statusLabel = filterStatus === 'fail'
+      ? 'fail'
+      : (filterStatus === 'not_reported' ? 'not reported' : 'columns spotlighted');
+    handleSelectTableFilter({
+      kind: 'health',
+      group: 'health-chip',
+      key: filterKey,
+      cardKey: check.cardKey,
+      scrollToChartId: chartDomId,
+      filterText: `${check.label} (${statusLabel})`,
+      spotlightCols: check.spotlightCols,
+      predicate: filterStatus === 'ok'
+        ? (b) => !b.is_dead
+        : (b) => !b.is_dead && evaluateBotHealthCheck(check.key, b, typeFilter, typeSummary, expForType).status === filterStatus,
+    });
+  }
+
+  function handleFilterDeadFromHealth() {
+    handleSelectTableFilter({
+      kind: 'chart',
+      group: 'dead',
+      key: 'dead-only',
+      filterText: 'Dead bots only',
+      spotlightCols: ['ip', 'vda_version'],
+      includesDead: true,
+      predicate: (b) => Boolean(b.is_dead),
+    });
+  }
+
+  function handleFilterReachableFromHealth() {
+    handleSelectTableFilter({
+      kind: 'health',
+      group: 'health-chip',
+      key: 'stat-reachable',
+      filterText: 'Reachable bots only',
+      spotlightCols: ['ip', 'vda_version'],
+      predicate: (b) => !b.is_dead,
+    });
+  }
+
+  function handleFilterNeedsAttentionFromHealth() {
+    const ids = new Set((healthModel?.needsAttention || []).map((x) => x.id));
+    handleSelectTableFilter({
+      kind: 'health',
+      group: 'health-chip',
+      key: 'stat-needs-attention',
+      filterText: 'Needs attention',
+      spotlightCols: ['vda_version', 'fw_differs'],
+      predicate: (b) => !b.is_dead && ids.has(b.id),
+    });
+  }
+
+  function handleFilterNotReportedFromHealth() {
+    const nrIds = new Set();
+    for (const chk of healthModel?.checks || []) {
+      for (const id of chk.notReportedBotIds || []) nrIds.add(id);
+    }
+    handleSelectTableFilter({
+      kind: 'health',
+      group: 'health-chip',
+      key: 'stat-not-reported',
+      filterText: 'Not reported checks',
+      spotlightCols: ['vda_version', 'fw_differs'],
+      predicate: (b) => !b.is_dead && nrIds.has(b.id),
+    });
   }
 
   const hiddenDeadCount = useMemo(
@@ -650,6 +745,7 @@ export default function DashboardView({
     }
     if (col === 'map_group') {
       if (bot.no_live_data) return badge(`— ${val || 'n/a'}`, 'b-unk');
+      if (bot.checks?.map?.status === 'unknown') return badge(`? ${val || 'unknown'}`, 'b-warn', bot.checks.map.detail);
       return badge(`${bot.map_unusual ? '✕' : '✓'} ${val || 'unknown'}`, bot.map_unusual ? 'b-bad' : 'b-ok');
     }
     if (col === 'map_modified') {
@@ -714,20 +810,20 @@ export default function DashboardView({
       return <span className="mono">{clean}</span>;
     }
     if (col === OBS_ERROR_KEY) {
-      const clean = cleanFieldValue(val);
-      if (clean === null) return <span style={{ color: 'var(--soft)' }}>—</span>;
-      if (typeSummary.obsError?.majority && clean !== typeSummary.obsError.majority) {
-        return badge(`✕ ${clean}`, 'b-bad', `Most common: ${typeSummary.obsError.majority}`);
+      const res = evalBotDiscrete(bot, OBS_ERROR_KEY, typeSummary.obsError?.majority);
+      if (res.status === 'not_reported') return <span style={{ color: 'var(--soft)' }}>—</span>;
+      if (res.status === 'fail') {
+        return badge(`✕ ${res.value}`, 'b-bad', `Most common: ${typeSummary.obsError.majority}`);
       }
-      return <span className="mono">{clean}</span>;
+      return <span className="mono">{res.value}</span>;
     }
     if (col === CAM_DIST_KEY) {
-      const clean = cleanFieldValue(val);
-      if (clean === null) return <span style={{ color: 'var(--soft)' }}>—</span>;
-      if (typeSummary.camDist?.majority && clean !== typeSummary.camDist.majority) {
-        return badge(`✕ ${clean}`, 'b-bad', `Most common: ${typeSummary.camDist.majority}`);
+      const res = evalBotDiscrete(bot, CAM_DIST_KEY, typeSummary.camDist?.majority);
+      if (res.status === 'not_reported') return <span style={{ color: 'var(--soft)' }}>—</span>;
+      if (res.status === 'fail') {
+        return badge(`✕ ${res.value}`, 'b-bad', `Most common: ${typeSummary.camDist.majority}`);
       }
-      return <span className="mono">{clean}</span>;
+      return <span className="mono">{res.value}</span>;
     }
     if (col === CAM_RECHECK_KEY || col === CAM_RECHECK_POS_KEY || col === CAM_RECHECK_THRESH_KEY) {
       if (bot.no_live_data) return badge('— n/a', 'b-unk');
@@ -737,11 +833,7 @@ export default function DashboardView({
       const expectedRaw = col === CAM_RECHECK_KEY
         ? vtmCamExp.enable
         : (col === CAM_RECHECK_POS_KEY ? vtmCamExp.position : vtmCamExp.threshold);
-      const numVal = Number(clean);
-      const expectedNum = Number(expectedRaw);
-      const matches = Number.isFinite(numVal) && Number.isFinite(expectedNum)
-        ? numVal === expectedNum
-        : clean === String(expectedRaw);
+      const matches = sameDiscreteValue(clean, expectedRaw);
       if (!matches) return badge(`✕ ${clean}`, 'b-bad', `Expected: ${expectedRaw}`);
       return badge(`✓ ${clean}`, 'b-ok', `Expected: ${expectedRaw}`);
     }
@@ -792,46 +884,66 @@ export default function DashboardView({
   }
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+    <div className="dash-page">
       {/* 1. TOP BAR */}
-      <section className="v2-filter-bar">
-        <div className="v2-seg" role="group" aria-label="Bot type filter">
-          <button type="button" className={typeFilter === 'HTM' ? 'active' : ''} onClick={() => handleSelectType('HTM')}>HTM ({typeCounts.htm})</button>
-          <button type="button" className={typeFilter === 'VTM' ? 'active' : ''} onClick={() => handleSelectType('VTM')}>VTM ({typeCounts.vtm})</button>
+      <header className="dash-header-bar">
+        <div className="dash-header-title-wrap">
+          <h1 className="dash-page-title">Dashboard</h1>
+          <p className="dash-page-sub">
+            Snapshot #{importInfo.id} · {importInfo.fileName} · {fmtDate(importInfo.createdAt)} · Baseline: {selectedBaseline?.name || 'Default'}
+          </p>
         </div>
 
-        <label className="v2-chk" style={{ marginLeft: 4 }} title="Show or hide dead bots (bot_status = dead_bot)">
-          <input
-            type="checkbox"
-            checked={showDeadBots}
-            onChange={(e) => handleToggleShowDeadBots(e.target.checked)}
-          />
-          <span>Show dead bots</span>
-        </label>
-        {!showDeadBots && hiddenDeadCount > 0 ? (
-          <span className="muted" style={{ fontSize: 12 }}>
-            {hiddenDeadCount} dead bot{hiddenDeadCount === 1 ? '' : 's'} hidden
-          </span>
-        ) : null}
+        <div className="dash-header-controls">
+          <div className="dash-search-box">
+            <svg className="dash-search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <circle cx="11" cy="11" r="8" />
+              <path d="m21 21-4.3-4.3" />
+            </svg>
+            <input
+              type="search"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Search bot ID or IP..."
+              aria-label="Search bots by ID or IP"
+            />
+          </div>
 
-        <div style={{ marginLeft: 'auto', display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}>
+          <div className="v2-seg" role="group" aria-label="Bot type filter">
+            <button type="button" className={typeFilter === 'HTM' ? 'active' : ''} onClick={() => handleSelectType('HTM')}>HTM ({typeCounts.htm})</button>
+            <button type="button" className={typeFilter === 'VTM' ? 'active' : ''} onClick={() => handleSelectType('VTM')}>VTM ({typeCounts.vtm})</button>
+          </div>
+
+          <label className="v2-chk dash-dead-toggle" title="Show or hide dead bots (bot_status = dead_bot)">
+            <input
+              type="checkbox"
+              checked={showDeadBots}
+              onChange={(e) => handleToggleShowDeadBots(e.target.checked)}
+            />
+            <span>Show dead</span>
+          </label>
+          {!showDeadBots && hiddenDeadCount > 0 ? (
+            <span className="v2-badge b-unk">
+              {hiddenDeadCount} hidden
+            </span>
+          ) : null}
+
           {imports && onSelectImport ? (
             <select
+              className="dash-import-select"
               value={selectedImportId || ''}
               onChange={(e) => onSelectImport(e.target.value)}
               aria-label="Choose saved import"
-              style={{ maxWidth: 230 }}
             >
               {imports.map((i) => <option key={i.id} value={i.id}>#{i.id} · {i.fileName} · {fmtDate(i.createdAt)}</option>)}
             </select>
-          ) : (
-            <span className="muted">{importInfo.fileName} · {fmtDate(importInfo.createdAt)}</span>
-          )}
+          ) : null}
+
           {previousId ? <Link className="btn small" href={`/history?from=${previousId}&to=${importInfo.id}`}>Diff</Link> : null}
           {onExport ? (
             <button
               type="button"
-              className="small"
+              className="small primary"
               onClick={() => onExport({
                 activeType: typeFilter,
                 visibleCols,
@@ -845,9 +957,23 @@ export default function DashboardView({
             </button>
           ) : null}
         </div>
-      </section>
+      </header>
 
-      {/* 2. TYPE-SPECIFIC SUMMARY SECTION */}
+      {/* 2. HEALTH STRIP (hero + stat cards + check chips + needs attention / dead) */}
+      <HealthStrip
+        health={healthModel}
+        activeHealthFilterKey={activeHealthFilter?.key || ''}
+        activeChartIds={activeChartIds}
+        onClickCheckChip={handleClickHealthChip}
+        onSelectBot={(botId) => setSelectedBotId(botId)}
+        onFilterReachableInTable={handleFilterReachableFromHealth}
+        onFilterDeadInTable={handleFilterDeadFromHealth}
+        onFilterNeedsAttentionInTable={handleFilterNeedsAttentionFromHealth}
+        onFilterNotReportedInTable={handleFilterNotReportedFromHealth}
+        onClearHealthFilter={activeHealthFilter ? () => removeChartFilter(activeHealthFilter) : null}
+      />
+
+      {/* 3. TYPE-SPECIFIC SUMMARY SECTION */}
       <FleetSummarySection
         typeFilter={typeFilter}
         fleetBots={fleet.bots}
@@ -856,6 +982,7 @@ export default function DashboardView({
         summary={typeSummary}
         activeVda={vdaFilter}
         activeChartIds={activeChartIds}
+        focusedCardKey={activeHealthFilter?.cardKey || ''}
         showDeadBots={showDeadBots}
         onRevealDeadBots={() => handleToggleShowDeadBots(true)}
         onSelectTableFilter={handleSelectTableFilter}
@@ -917,7 +1044,7 @@ export default function DashboardView({
         </div>
 
         {/* Table Filter Toolbar */}
-        <div style={{ padding: '8px 12px', borderBottom: '1px solid var(--line)', display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'center', background: 'var(--panel)' }}>
+        <div style={{ padding: '10px 18px', borderBottom: '1px solid var(--line)', display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'center', background: 'var(--panel)' }}>
           <select
             value={vdaFilter}
             onChange={(e) => {
@@ -941,15 +1068,6 @@ export default function DashboardView({
               <option key={ver} value={ver}>{ver} ({cnt})</option>
             ))}
           </select>
-
-          <input
-            type="search"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search bot ID or IP..."
-            style={{ width: 175, minWidth: 140 }}
-            aria-label="Search bots"
-          />
 
           <label className="v2-chk">
             <input type="checkbox" checked={onlyVda} onChange={(e) => setOnlyVda(e.target.checked)} />

@@ -12,9 +12,11 @@ export default function RootLayout({ children }) {
     <html lang="en">
       <body>
         <BaselineProvider>
-          <div className="wrap">
+          <div className="app-shell">
             <Nav />
-            {children}
+            <main className="app-main">
+              <div className="wrap">{children}</div>
+            </main>
           </div>
         </BaselineProvider>
       </body>
