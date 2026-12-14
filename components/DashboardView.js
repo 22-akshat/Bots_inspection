@@ -13,6 +13,7 @@ import { DEFAULT_LOCAL_THRESHOLDS } from '@/lib/column-meta';
 import {
   botMatchesFwFilters,
   buildFwComponentStats,
+  buildFwGroups,
   evaluateBotFwComponent,
 } from '@/lib/fw-stats';
 import {
@@ -159,6 +160,8 @@ export default function DashboardView({
   const [columnsOpen, setColumnsOpen] = useState(false);
   const [showDeadBots, setShowDeadBots] = useState(true);
   const [fwFilters, setFwFilters] = useState({});
+  const [fwMatchMode, setFwMatchMode] = useState('all');
+  const [selectedGroupIds, setSelectedGroupIds] = useState([]);
 
   const tableCardRef = useRef(null);
   const topScrollRef = useRef(null);
@@ -291,10 +294,18 @@ export default function DashboardView({
     [fwFilters]
   );
   const hasFwFilters = activeFwComps.length > 0;
-  const fwSpotlightCols = useMemo(
-    () => activeFwComps.map((c) => FW_VERSIONS_PREFIX + c),
-    [activeFwComps]
-  );
+  const fwSpotlightCols = useMemo(() => {
+    const cols = activeFwComps.map((c) => FW_VERSIONS_PREFIX + c);
+    for (const g of selectedGroups) {
+      for (const comp of g.diffComponents || []) {
+        cols.push(FW_VERSIONS_PREFIX + comp);
+      }
+      if ((g.diffComponents || []).length === 0 && (g.isUnknown || g.id === 'group-1')) {
+        cols.push('fw_differs');
+      }
+    }
+    return cols;
+  }, [activeFwComps, selectedGroups]);
 
   const spotlightCols = useMemo(() => {
     const out = [];
@@ -382,9 +393,27 @@ export default function DashboardView({
   );
 
   const fwStats = useMemo(
-    () => buildFwComponentStats(typeAllBots, fleet.baselines?.expected_by_type?.[typeFilter]?.fw, { fwFilters }),
-    [typeAllBots, fleet.baselines?.expected_by_type, typeFilter, fwFilters]
+    () => buildFwComponentStats(typeAllBots, fleet.baselines?.expected_by_type?.[typeFilter]?.fw, { fwFilters, matchMode: fwMatchMode }),
+    [typeAllBots, fleet.baselines?.expected_by_type, typeFilter, fwFilters, fwMatchMode]
   );
+
+  const fwGroupsData = useMemo(
+    () => buildFwGroups(typeAllBots, fleet.baselines?.expected_by_type?.[typeFilter]?.fw),
+    [typeAllBots, fleet.baselines?.expected_by_type, typeFilter]
+  );
+
+  const selectedGroups = useMemo(() => {
+    const idSet = new Set(selectedGroupIds);
+    return (fwGroupsData.allGroups || []).filter((g) => idSet.has(g.id));
+  }, [fwGroupsData.allGroups, selectedGroupIds]);
+
+  const selectedGroupBotIdSet = useMemo(() => {
+    const ids = new Set();
+    for (const g of selectedGroups) {
+      for (const id of g.botIds) ids.add(id);
+    }
+    return ids;
+  }, [selectedGroups]);
 
   const lidarExpectedAxes = useMemo(() => {
     const parseAxes = (tupleStr) => (tupleStr ? tupleStr.split(',').map((s) => s.trim()) : null);
@@ -414,6 +443,8 @@ export default function DashboardView({
     setFwComp('');
     setChartFilters([]);
     setFwFilters({});
+    setFwMatchMode('all');
+    setSelectedGroupIds([]);
     setFocusColReq(null);
   }
 
@@ -505,12 +536,17 @@ export default function DashboardView({
     });
   }
 
-  function ensureFwColEnabled(comp) {
-    const fwCol = FW_VERSIONS_PREFIX + comp;
-    if (!catalogForTypeMap.has(fwCol)) return;
+  function ensureFwColsEnabled(comps) {
     const current = visibleColsByType[typeFilter] || DEFAULT_VISIBLE_COLUMNS;
-    if (!current.includes(fwCol)) {
-      handleSaveCols([...current, fwCol]);
+    const toAdd = [];
+    for (const comp of comps) {
+      const fwCol = FW_VERSIONS_PREFIX + comp;
+      if (catalogForTypeMap.has(fwCol) && !current.includes(fwCol) && !toAdd.includes(fwCol)) {
+        toAdd.push(fwCol);
+      }
+    }
+    if (toAdd.length > 0) {
+      handleSaveCols([...current, ...toAdd]);
     }
   }
 
@@ -524,26 +560,23 @@ export default function DashboardView({
 
   function handleToggleFwStatus(comp, status) {
     const cur = fwFilters[comp] || { statuses: [], wrongVersions: [] };
-    const isSelected = cur.statuses.includes(status) || (status === 'wrong' && cur.wrongVersions.length > 0);
-    let nextStatuses;
-    let nextWrongVersions = cur.wrongVersions;
-    if (isSelected) {
-      nextStatuses = cur.statuses.filter((s) => s !== status);
-      if (status === 'wrong') nextWrongVersions = [];
-    } else {
-      nextStatuses = [...cur.statuses, status];
-    }
+    const isAlreadyOnlyThis =
+      cur.statuses.length === 1 &&
+      cur.statuses[0] === status &&
+      cur.wrongVersions.length === 0;
 
     const next = { ...fwFilters };
-    if (nextStatuses.length === 0 && nextWrongVersions.length === 0) {
+    if (isAlreadyOnlyThis) {
       delete next[comp];
     } else {
-      next[comp] = { statuses: nextStatuses, wrongVersions: nextWrongVersions };
+      next[comp] = { statuses: [status], wrongVersions: [] };
     }
+
+    if (Object.keys(next).length === 0) setFwMatchMode('all');
     setFwFilters(next);
 
-    if (!isSelected) {
-      ensureFwColEnabled(comp);
+    if (!isAlreadyOnlyThis) {
+      ensureFwColsEnabled([comp]);
       scrollToFwTable(comp);
     }
   }
@@ -554,13 +587,96 @@ export default function DashboardView({
     const nextWrongVersions = hasVer
       ? cur.wrongVersions.filter((v) => v !== version)
       : [...cur.wrongVersions, version];
-    const nextStatuses = cur.statuses.includes('wrong') ? cur.statuses : [...cur.statuses, 'wrong'];
-    setFwFilters({
-      ...fwFilters,
-      [comp]: { statuses: nextStatuses, wrongVersions: nextWrongVersions },
-    });
-    ensureFwColEnabled(comp);
-    scrollToFwTable(comp);
+
+    const next = { ...fwFilters };
+    if (nextWrongVersions.length === 0) {
+      delete next[comp];
+    } else {
+      next[comp] = { statuses: [], wrongVersions: nextWrongVersions };
+    }
+
+    if (Object.keys(next).length === 0) setFwMatchMode('all');
+    setFwFilters(next);
+
+    if (nextWrongVersions.length > 0 && !hasVer) {
+      ensureFwColsEnabled([comp]);
+      scrollToFwTable(comp);
+    }
+  }
+
+  function handleToggleFwAllWrongForComp(comp, wrongVersionsList) {
+    const allVers = (wrongVersionsList || []).map((v) => v.version);
+    if (allVers.length === 0) return;
+    const cur = fwFilters[comp] || { statuses: [], wrongVersions: [] };
+    const allSelected =
+      cur.statuses.includes('wrong') ||
+      allVers.every((v) => cur.wrongVersions.includes(v));
+
+    const next = { ...fwFilters };
+    if (allSelected) {
+      delete next[comp];
+    } else {
+      next[comp] = { statuses: [], wrongVersions: allVers };
+    }
+
+    if (Object.keys(next).length === 0) setFwMatchMode('all');
+    setFwFilters(next);
+
+    if (!allSelected) {
+      ensureFwColsEnabled([comp]);
+      scrollToFwTable(comp);
+    }
+  }
+
+  function handleSelectAllWrong() {
+    const base = buildFwComponentStats(typeAllBots, fleet.baselines?.expected_by_type?.[typeFilter]?.fw);
+    const next = {};
+    const comps = [];
+    for (const c of base.components) {
+      if (c.wrongCount > 0 && c.wrongVersions.length > 0) {
+        next[c.component] = { statuses: [], wrongVersions: c.wrongVersions.map((v) => v.version) };
+        comps.push(c.component);
+      }
+    }
+    if (comps.length === 0) return;
+    setFwMatchMode('any');
+    setFwFilters(next);
+    ensureFwColsEnabled(comps);
+    scrollToFwTable(comps[0]);
+  }
+
+  function handleClearAllFw() {
+    setFwFilters({});
+    setFwMatchMode('all');
+  }
+
+  function handleToggleFwGroup(group) {
+    const exists = selectedGroupIds.includes(group.id);
+    const next = exists
+      ? selectedGroupIds.filter((id) => id !== group.id)
+      : [...selectedGroupIds, group.id];
+    setSelectedGroupIds(next);
+
+    if (!exists) {
+      if (group.isUnknown && group.deadCount > 0 && !showDeadBots) {
+        handleToggleShowDeadBots(true);
+      }
+      const diffs = group.diffComponents || [];
+      if (diffs.length > 0) {
+        ensureFwColsEnabled(diffs);
+        scrollToFwTable(diffs[0]);
+      } else {
+        setActiveTab('all');
+        if (tableCardRef.current) {
+          tableCardRef.current.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }
+        setFocusColReq({ col: 'fw_differs', nonce: Date.now() });
+      }
+    }
+  }
+
+  function handleClearFwGroups() {
+    setSelectedGroupIds([]);
   }
 
   function handleRemoveFwCompFilter(comp) {
@@ -568,6 +684,7 @@ export default function DashboardView({
       if (!(comp in prev)) return prev;
       const copy = { ...prev };
       delete copy[comp];
+      if (Object.keys(copy).length === 0) setFwMatchMode('all');
       return copy;
     });
   }
@@ -599,10 +716,19 @@ export default function DashboardView({
   const filteredBots = useMemo(() => {
     const q = search.trim().toLowerCase();
     return scopedBots.filter((b) => {
-      for (const cf of chartFilters) {
+      for (const g of selectedGroups) {
+    activeFilterChips.push({
+      key: `fw-group-${g.id}`,
+      spotlight: true,
+      label: `${g.name} (${g.count})`,
+      clear: () => setSelectedGroupIds((prev) => prev.filter((id) => id !== g.id)),
+    });
+  }
+  for (const cf of chartFilters) {
         if (cf.predicate && !cf.predicate(b)) return false;
       }
-      if (hasFwFilters && !botMatchesFwFilters(b, fwFilters, fwStats.expectedMap)) return false;
+      if (hasFwFilters && !botMatchesFwFilters(b, fwFilters, fwStats.expectedMap, null, fwMatchMode)) return false;
+      if (selectedGroupIds.length > 0 && !selectedGroupBotIdSet.has(b.id)) return false;
       if (onlyAlerts && b.alert_count === 0) return false;
       if (onlyFw && b.fw_diff_count === 0) return false;
       if (onlyVda && !b.vda_unusual) return false;
@@ -610,12 +736,20 @@ export default function DashboardView({
       if (q && !b.id.toLowerCase().includes(q) && !b.ip.toLowerCase().includes(q)) return false;
       return true;
     });
-  }, [scopedBots, search, chartFilters, hasFwFilters, fwFilters, fwStats.expectedMap, onlyAlerts, onlyFw, onlyVda, fwComp]);
+  }, [scopedBots, search, chartFilters, hasFwFilters, fwFilters, fwMatchMode, fwStats.expectedMap, selectedGroupIds, selectedGroupBotIdSet, onlyAlerts, onlyFw, onlyVda, fwComp]);
 
   const complianceBots = useMemo(() => {
     const q = search.trim().toLowerCase();
     return scopedBots.filter((b) => {
-      for (const cf of chartFilters) {
+      for (const g of selectedGroups) {
+    activeFilterChips.push({
+      key: `fw-group-${g.id}`,
+      spotlight: true,
+      label: `${g.name} (${g.count})`,
+      clear: () => setSelectedGroupIds((prev) => prev.filter((id) => id !== g.id)),
+    });
+  }
+  for (const cf of chartFilters) {
         if (cf.predicate && !cf.predicate(b)) return false;
       }
       if (fwComp && !b.fw_diff_components.includes(fwComp)) return false;
@@ -975,6 +1109,14 @@ export default function DashboardView({
       clear: () => handleRemoveFwCompFilter(comp),
     });
   }
+  for (const g of selectedGroups) {
+    activeFilterChips.push({
+      key: `fw-group-${g.id}`,
+      spotlight: true,
+      label: `${g.name} (${g.count})`,
+      clear: () => setSelectedGroupIds((prev) => prev.filter((id) => id !== g.id)),
+    });
+  }
   for (const cf of chartFilters) {
     const colText = formatSpotlightColNames(cf.spotlightCols);
     activeFilterChips.push({
@@ -1005,6 +1147,8 @@ export default function DashboardView({
     setFwComp('');
     setChartFilters([]);
     setFwFilters({});
+    setFwMatchMode('all');
+    setSelectedGroupIds([]);
     setFocusColReq(null);
     setOnlyMismatches(false);
     setFailCheckFilter('');
@@ -1119,10 +1263,17 @@ export default function DashboardView({
           <FirmwarePanel
             typeFilter={typeFilter}
             stats={fwStats}
+            groupsData={fwGroupsData}
             fwFilters={fwFilters}
+            fwMatchMode={fwMatchMode}
+            selectedGroupIds={selectedGroupIds}
             onToggleStatus={handleToggleFwStatus}
             onToggleWrongVersion={handleToggleFwWrongVersion}
-            onClearAll={() => setFwFilters({})}
+            onToggleAllWrongForComp={handleToggleFwAllWrongForComp}
+            onSelectAllWrong={handleSelectAllWrong}
+            onToggleGroup={handleToggleFwGroup}
+            onClearGroups={handleClearFwGroups}
+            onClearAll={handleClearAllFw}
           />
         </div>
 

@@ -8,11 +8,19 @@ function pctLabel(pct) {
 export default function FirmwarePanel({
   typeFilter,
   stats,
+  groupsData,
   fwFilters = {},
+  fwMatchMode = 'all',
+  selectedGroupIds = [],
   onToggleStatus,
   onToggleWrongVersion,
+  onToggleAllWrongForComp,
+  onSelectAllWrong,
+  onToggleGroup,
+  onClearGroups,
   onClearAll,
 }) {
+  const [panelTab, setPanelTab] = useState('components');
   const [query, setQuery] = useState('');
   const [showOnlyMismatched, setShowOnlyMismatched] = useState(true);
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -47,6 +55,19 @@ export default function FirmwarePanel({
   const totalReachable = stats?.totalReachable ?? 0;
   const matchedCount = stats?.matchedCount ?? totalReachable;
   const mismatchedCount = stats?.mismatchedComponents?.length ?? 0;
+  const hasAnyWrong = Boolean((stats?.components || []).some((c) => c.wrongCount > 0));
+  const allGroups = groupsData?.allGroups || [];
+  const selectedGroupSet = useMemo(() => new Set(selectedGroupIds), [selectedGroupIds]);
+  const matchedGroupBotsCount = useMemo(() => {
+    if (selectedGroupIds.length === 0) return 0;
+    const ids = new Set();
+    for (const g of allGroups) {
+      if (selectedGroupSet.has(g.id)) {
+        for (const id of g.botIds) ids.add(id);
+      }
+    }
+    return ids.size;
+  }, [allGroups, selectedGroupIds, selectedGroupSet]);
 
   return (
     <aside className="v2-card fw-panel" aria-label={`${typeFilter} Firmware`}>
@@ -69,6 +90,122 @@ export default function FirmwarePanel({
       </div>
 
       <div className={`fw-panel-collapsible${mobileOpen ? ' is-open' : ''}`}>
+        <div className="fw-panel-tabs" role="tablist" aria-label="Firmware panel view">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={panelTab === 'components'}
+            className={`fw-panel-tab${panelTab === 'components' ? ' active' : ''}`}
+            onClick={() => setPanelTab('components')}
+          >
+            Components
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={panelTab === 'groups'}
+            className={`fw-panel-tab${panelTab === 'groups' ? ' active' : ''}`}
+            onClick={() => setPanelTab('groups')}
+          >
+            Groups ({allGroups.length})
+          </button>
+        </div>
+
+        {panelTab === 'groups' ? (
+          <>
+            <div className="fw-panel-controls">
+              <div className="fw-panel-meta-row">
+                <span className="fw-panel-match-text">
+                  {selectedGroupIds.length > 0 ? (
+                    <><strong>{matchedGroupBotsCount}</strong> {matchedGroupBotsCount === 1 ? 'bot' : 'bots'} match</>
+                  ) : (
+                    <>{groupsData?.groups?.length || 0} signature {groupsData?.groups?.length === 1 ? 'group' : 'groups'}</>
+                  )}
+                </span>
+                <button
+                  type="button"
+                  className="small"
+                  onClick={onClearGroups}
+                  disabled={selectedGroupIds.length === 0}
+                >
+                  Clear all
+                </button>
+              </div>
+            </div>
+
+            <div className="fw-panel-body">
+              <div className="fw-groups-list">
+                {allGroups.map((g) => {
+                  const isSelected = selectedGroupSet.has(g.id);
+                  return (
+                    <div
+                      key={g.id}
+                      role="button"
+                      tabIndex={0}
+                      className={`fw-group-card${isSelected ? ' selected' : ''}${g.isUnknown ? ' is-unknown' : ''}`}
+                      data-fw-group={g.id}
+                      onClick={() => onToggleGroup(g)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          onToggleGroup(g);
+                        }
+                      }}
+                    >
+                      <div className="fw-group-head">
+                        <span className="fw-group-title">
+                          {isSelected ? <span aria-hidden="true">✓ </span> : null}
+                          {g.name} · {g.count} {g.count === 1 ? 'bot' : 'bots'}
+                        </span>
+                        <div className="fw-group-badges">
+                          {g.isBaseline ? <span className="v2-badge b-ok">Baseline</span> : null}
+                          {g.isUnknown ? <span className="v2-badge b-unk">dead / n/r</span> : null}
+                        </div>
+                      </div>
+
+                      <div className="fw-group-bots" aria-label={`${g.name} bot IDs`}>
+                        {g.botIds.map((id) => (
+                          <span key={id} className="mono fw-group-bot-pill">{id}</span>
+                        ))}
+                      </div>
+
+                      {g.isUnknown ? (
+                        <div className="fw-group-note muted">
+                          {[
+                            g.deadCount > 0 ? `${g.deadCount} dead` : null,
+                            g.notReportedCount > 0 ? `${g.notReportedCount} not reported` : null,
+                          ].filter(Boolean).join(' · ')}
+                        </div>
+                      ) : g.id === 'group-1' ? (
+                        <div className="fw-group-note muted">
+                          All {groupsData?.totalComponents || 0} components{g.isBaseline ? ' · matches baseline' : ''}
+                        </div>
+                      ) : (
+                        <div className="fw-group-diffs">
+                          {g.diffs.map((d) => (
+                            <div
+                              key={d.component}
+                              className="mono fw-group-diff-row"
+                              title={`${d.component}: ${d.version} (Group 1: ${d.group1Version})`}
+                            >
+                              <span className="fw-group-diff-comp">{d.component}:</span>{' '}
+                              <span className="fw-group-diff-ver">{d.version}</span>{' '}
+                              <span className="muted">(Group 1: {d.group1Version})</span>
+                            </div>
+                          ))}
+                          <div className="fw-group-note muted">
+                            {g.sameAsGroup1Count} other same as Group 1
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          </>
+        ) : (
+          <>
         <div className="fw-panel-controls">
           <input
             type="search"
@@ -97,6 +234,14 @@ export default function FirmwarePanel({
                 />
                 <span>Show only mismatched</span>
               </label>
+              <button
+                type="button"
+                className={`small${fwMatchMode === 'any' && hasFilters ? ' primary' : ''}`}
+                onClick={onSelectAllWrong}
+                disabled={!hasAnyWrong}
+              >
+                Select all wrong
+              </button>
               <button
                 type="button"
                 className="small"
@@ -155,11 +300,27 @@ export default function FirmwarePanel({
               const showWrongSeg = c.wrongCount > 0;
               const showNrSeg = c.notReportedCount > 0;
 
+              const allWrongSelected =
+                c.wrongVersions.length > 0 &&
+                (sel.statuses.includes('wrong') || c.wrongVersions.every((vr) => sel.wrongVersions.includes(vr.version)));
+
               return (
                 <div key={c.component} className="fw-comp-row" data-fw-comp={c.component}>
                   <div className="fw-comp-top">
                     <span className="mono fw-comp-name">{c.component}</span>
-                    <span className="fw-comp-counts">{countParts.join(' · ')}</span>
+                    <span className="fw-comp-right">
+                      <span className="fw-comp-counts">{countParts.join(' · ')}</span>
+                      {c.wrongVersions.length > 0 ? (
+                        <button
+                          type="button"
+                          className={`fw-comp-all-link${allWrongSelected ? ' active' : ''}`}
+                          onClick={() => onToggleAllWrongForComp(c.component, c.wrongVersions)}
+                          title={allWrongSelected ? `Unselect all wrong versions for ${c.component}` : `Select all wrong versions for ${c.component}`}
+                        >
+                          all
+                        </button>
+                      ) : null}
+                    </span>
                   </div>
 
                   {c.totalCount === 0 ? (
@@ -282,6 +443,8 @@ export default function FirmwarePanel({
             </button>
           ) : null}
         </div>
+          </>
+        )}
       </div>
     </aside>
   );
