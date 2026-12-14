@@ -286,6 +286,34 @@ export default function DashboardView({
     return ensurePinnedCols(filtered);
   }, [visibleColsByType, typeFilter, catalogForTypeMap]);
 
+  const typeAllBots = useMemo(
+    () => fleet.bots.filter((b) => typeFilter === 'all' || b.type === typeFilter),
+    [fleet.bots, typeFilter]
+  );
+
+  const fwStats = useMemo(
+    () => buildFwComponentStats(typeAllBots, fleet.baselines?.expected_by_type?.[typeFilter]?.fw, { fwFilters, matchMode: fwMatchMode }),
+    [typeAllBots, fleet.baselines?.expected_by_type, typeFilter, fwFilters, fwMatchMode]
+  );
+
+  const fwGroupsData = useMemo(
+    () => buildFwGroups(typeAllBots, fleet.baselines?.expected_by_type?.[typeFilter]?.fw),
+    [typeAllBots, fleet.baselines?.expected_by_type, typeFilter]
+  );
+
+  const selectedGroups = useMemo(() => {
+    const idSet = new Set(selectedGroupIds);
+    return (fwGroupsData.allGroups || []).filter((g) => idSet.has(g.id));
+  }, [fwGroupsData.allGroups, selectedGroupIds]);
+
+  const selectedGroupBotIdSet = useMemo(() => {
+    const ids = new Set();
+    for (const g of selectedGroups) {
+      for (const id of g.botIds) ids.add(id);
+    }
+    return ids;
+  }, [selectedGroups]);
+
   const activeFwComps = useMemo(
     () => Object.keys(fwFilters).filter((c) => {
       const sel = fwFilters[c];
@@ -386,34 +414,6 @@ export default function DashboardView({
     () => evaluateTypeHealth(typeFilter, fleet.bots, typeSummary, fleet.baselines?.expected_by_type),
     [typeFilter, fleet.bots, typeSummary, fleet.baselines?.expected_by_type]
   );
-
-  const typeAllBots = useMemo(
-    () => fleet.bots.filter((b) => typeFilter === 'all' || b.type === typeFilter),
-    [fleet.bots, typeFilter]
-  );
-
-  const fwStats = useMemo(
-    () => buildFwComponentStats(typeAllBots, fleet.baselines?.expected_by_type?.[typeFilter]?.fw, { fwFilters, matchMode: fwMatchMode }),
-    [typeAllBots, fleet.baselines?.expected_by_type, typeFilter, fwFilters, fwMatchMode]
-  );
-
-  const fwGroupsData = useMemo(
-    () => buildFwGroups(typeAllBots, fleet.baselines?.expected_by_type?.[typeFilter]?.fw),
-    [typeAllBots, fleet.baselines?.expected_by_type, typeFilter]
-  );
-
-  const selectedGroups = useMemo(() => {
-    const idSet = new Set(selectedGroupIds);
-    return (fwGroupsData.allGroups || []).filter((g) => idSet.has(g.id));
-  }, [fwGroupsData.allGroups, selectedGroupIds]);
-
-  const selectedGroupBotIdSet = useMemo(() => {
-    const ids = new Set();
-    for (const g of selectedGroups) {
-      for (const id of g.botIds) ids.add(id);
-    }
-    return ids;
-  }, [selectedGroups]);
 
   const lidarExpectedAxes = useMemo(() => {
     const parseAxes = (tupleStr) => (tupleStr ? tupleStr.split(',').map((s) => s.trim()) : null);
@@ -716,15 +716,7 @@ export default function DashboardView({
   const filteredBots = useMemo(() => {
     const q = search.trim().toLowerCase();
     return scopedBots.filter((b) => {
-      for (const g of selectedGroups) {
-    activeFilterChips.push({
-      key: `fw-group-${g.id}`,
-      spotlight: true,
-      label: `${g.name} (${g.count})`,
-      clear: () => setSelectedGroupIds((prev) => prev.filter((id) => id !== g.id)),
-    });
-  }
-  for (const cf of chartFilters) {
+      for (const cf of chartFilters) {
         if (cf.predicate && !cf.predicate(b)) return false;
       }
       if (hasFwFilters && !botMatchesFwFilters(b, fwFilters, fwStats.expectedMap, null, fwMatchMode)) return false;
@@ -741,15 +733,7 @@ export default function DashboardView({
   const complianceBots = useMemo(() => {
     const q = search.trim().toLowerCase();
     return scopedBots.filter((b) => {
-      for (const g of selectedGroups) {
-    activeFilterChips.push({
-      key: `fw-group-${g.id}`,
-      spotlight: true,
-      label: `${g.name} (${g.count})`,
-      clear: () => setSelectedGroupIds((prev) => prev.filter((id) => id !== g.id)),
-    });
-  }
-  for (const cf of chartFilters) {
+      for (const cf of chartFilters) {
         if (cf.predicate && !cf.predicate(b)) return false;
       }
       if (fwComp && !b.fw_diff_components.includes(fwComp)) return false;
