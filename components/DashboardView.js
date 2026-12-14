@@ -4,11 +4,17 @@ import Link from 'next/link';
 import { useBaselines } from './BaselineContext';
 import { BotDetailDrawer } from './BotDrawer';
 import FleetSummarySection from './FleetSummarySection';
+import FirmwareDrawer from './FirmwareDrawer';
 import HealthStrip from './HealthStrip';
 import InlineColumnsPanel from './InlineColumnsPanel';
 import { distributions } from '@/lib/analysis';
 import { FW_VERSIONS_PREFIX } from '@/lib/constants';
 import { DEFAULT_LOCAL_THRESHOLDS } from '@/lib/column-meta';
+import {
+  botMatchesFwFilters,
+  buildFwComponentStats,
+  evaluateBotFwComponent,
+} from '@/lib/fw-stats';
 import {
   evalBotDiscrete,
   evaluateTypeHealth,
@@ -152,6 +158,8 @@ export default function DashboardView({
   const [selectedBotId, setSelectedBotId] = useState(null);
   const [columnsOpen, setColumnsOpen] = useState(false);
   const [showDeadBots, setShowDeadBots] = useState(true);
+  const [fwDrawerOpen, setFwDrawerOpen] = useState(false);
+  const [fwFilters, setFwFilters] = useState({});
 
   const tableCardRef = useRef(null);
   const topScrollRef = useRef(null);
@@ -276,9 +284,28 @@ export default function DashboardView({
     return ensurePinnedCols(filtered);
   }, [visibleColsByType, typeFilter, catalogForTypeMap]);
 
+  const activeFwComps = useMemo(
+    () => Object.keys(fwFilters).filter((c) => {
+      const sel = fwFilters[c];
+      return Boolean(sel && ((sel.statuses && sel.statuses.length > 0) || (sel.wrongVersions && sel.wrongVersions.length > 0)));
+    }),
+    [fwFilters]
+  );
+  const hasFwFilters = activeFwComps.length > 0;
+  const fwSpotlightCols = useMemo(
+    () => activeFwComps.map((c) => FW_VERSIONS_PREFIX + c),
+    [activeFwComps]
+  );
+
   const spotlightCols = useMemo(() => {
     const out = [];
     const seen = new Set(['id', 'type']);
+    for (const col of fwSpotlightCols) {
+      if (!seen.has(col) && (catalogForTypeMap.has(col) || col.startsWith(FW_VERSIONS_PREFIX))) {
+        seen.add(col);
+        out.push(col);
+      }
+    }
     for (const f of chartFilters) {
       for (const col of f.spotlightCols || []) {
         if (!seen.has(col) && catalogForTypeMap.has(col)) {
@@ -288,7 +315,7 @@ export default function DashboardView({
       }
     }
     return out;
-  }, [chartFilters, catalogForTypeMap]);
+  }, [fwSpotlightCols, chartFilters, catalogForTypeMap]);
 
   const spotlightSet = useMemo(() => new Set(spotlightCols), [spotlightCols]);
 
@@ -350,6 +377,16 @@ export default function DashboardView({
     [typeFilter, fleet.bots, typeSummary, fleet.baselines?.expected_by_type]
   );
 
+  const typeAllBots = useMemo(
+    () => fleet.bots.filter((b) => typeFilter === 'all' || b.type === typeFilter),
+    [fleet.bots, typeFilter]
+  );
+
+  const fwStats = useMemo(
+    () => buildFwComponentStats(typeAllBots, fleet.baselines?.expected_by_type?.[typeFilter]?.fw, { fwFilters }),
+    [typeAllBots, fleet.baselines?.expected_by_type, typeFilter, fwFilters]
+  );
+
   const lidarExpectedAxes = useMemo(() => {
     const parseAxes = (tupleStr) => (tupleStr ? tupleStr.split(',').map((s) => s.trim()) : null);
     return {
@@ -377,6 +414,7 @@ export default function DashboardView({
     setTypeFilter(nextType);
     setFwComp('');
     setChartFilters([]);
+    setFwFilters({});
     setFocusColReq(null);
   }
 
@@ -468,6 +506,73 @@ export default function DashboardView({
     });
   }
 
+  function ensureFwColEnabled(comp) {
+    const fwCol = FW_VERSIONS_PREFIX + comp;
+    if (!catalogForTypeMap.has(fwCol)) return;
+    const current = visibleColsByType[typeFilter] || DEFAULT_VISIBLE_COLUMNS;
+    if (!current.includes(fwCol)) {
+      handleSaveCols([...current, fwCol]);
+    }
+  }
+
+  function scrollToFwTable(comp) {
+    setActiveTab('all');
+    if (tableCardRef.current) {
+      tableCardRef.current.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+    setFocusColReq({ col: FW_VERSIONS_PREFIX + comp, nonce: Date.now() });
+  }
+
+  function handleToggleFwStatus(comp, status) {
+    const cur = fwFilters[comp] || { statuses: [], wrongVersions: [] };
+    const isSelected = cur.statuses.includes(status) || (status === 'wrong' && cur.wrongVersions.length > 0);
+    let nextStatuses;
+    let nextWrongVersions = cur.wrongVersions;
+    if (isSelected) {
+      nextStatuses = cur.statuses.filter((s) => s !== status);
+      if (status === 'wrong') nextWrongVersions = [];
+    } else {
+      nextStatuses = [...cur.statuses, status];
+    }
+
+    const next = { ...fwFilters };
+    if (nextStatuses.length === 0 && nextWrongVersions.length === 0) {
+      delete next[comp];
+    } else {
+      next[comp] = { statuses: nextStatuses, wrongVersions: nextWrongVersions };
+    }
+    setFwFilters(next);
+
+    if (!isSelected) {
+      ensureFwColEnabled(comp);
+      scrollToFwTable(comp);
+    }
+  }
+
+  function handleToggleFwWrongVersion(comp, version) {
+    const cur = fwFilters[comp] || { statuses: [], wrongVersions: [] };
+    const hasVer = cur.wrongVersions.includes(version);
+    const nextWrongVersions = hasVer
+      ? cur.wrongVersions.filter((v) => v !== version)
+      : [...cur.wrongVersions, version];
+    const nextStatuses = cur.statuses.includes('wrong') ? cur.statuses : [...cur.statuses, 'wrong'];
+    setFwFilters({
+      ...fwFilters,
+      [comp]: { statuses: nextStatuses, wrongVersions: nextWrongVersions },
+    });
+    ensureFwColEnabled(comp);
+    scrollToFwTable(comp);
+  }
+
+  function handleRemoveFwCompFilter(comp) {
+    setFwFilters((prev) => {
+      if (!(comp in prev)) return prev;
+      const copy = { ...prev };
+      delete copy[comp];
+      return copy;
+    });
+  }
+
   const hiddenDeadCount = useMemo(
     () => (showDeadBots ? 0 : fleet.bots.filter((b) => (typeFilter === 'all' || b.type === typeFilter) && b.is_dead).length),
     [showDeadBots, fleet.bots, typeFilter]
@@ -498,6 +603,7 @@ export default function DashboardView({
       for (const cf of chartFilters) {
         if (cf.predicate && !cf.predicate(b)) return false;
       }
+      if (hasFwFilters && !botMatchesFwFilters(b, fwFilters, fwStats.expectedMap)) return false;
       if (onlyAlerts && b.alert_count === 0) return false;
       if (onlyFw && b.fw_diff_count === 0) return false;
       if (onlyVda && !b.vda_unusual) return false;
@@ -505,7 +611,7 @@ export default function DashboardView({
       if (q && !b.id.toLowerCase().includes(q) && !b.ip.toLowerCase().includes(q)) return false;
       return true;
     });
-  }, [scopedBots, search, chartFilters, onlyAlerts, onlyFw, onlyVda, fwComp]);
+  }, [scopedBots, search, chartFilters, hasFwFilters, fwFilters, fwStats.expectedMap, onlyAlerts, onlyFw, onlyVda, fwComp]);
 
   const complianceBots = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -521,10 +627,42 @@ export default function DashboardView({
     });
   }, [scopedBots, chartFilters, fwComp, onlyMismatches, failCheckFilter, search]);
 
-  const sortedBots = useMemo(
-    () => [...filteredBots].sort((a, b) => compareSortVal(getCellValue(a, sort.col), getCellValue(b, sort.col), sort.col, sort.dir)),
-    [filteredBots, sort]
-  );
+  const sortedBots = useMemo(() => {
+    if (hasFwFilters && sort.col === 'id' && sort.dir === 'asc') {
+      const groupCounts = new Map();
+      const botMeta = new Map();
+      for (const b of filteredBots) {
+        let rank = 2; // 0 = wrong, 1 = notReported, 2 = ok
+        const wrongParts = [];
+        for (const comp of activeFwComps) {
+          const res = evaluateBotFwComponent(b, comp, fwStats.expectedMap[comp]);
+          if (res.status === 'wrong') {
+            rank = 0;
+            wrongParts.push(res.actual);
+          } else if (res.status === 'notReported' && rank > 1) {
+            rank = 1;
+          }
+        }
+        const wrongKey = wrongParts.join('\u0001');
+        if (rank === 0) {
+          groupCounts.set(wrongKey, (groupCounts.get(wrongKey) || 0) + 1);
+        }
+        botMeta.set(b.id, { rank, wrongKey });
+      }
+      return [...filteredBots].sort((a, b) => {
+        const ma = botMeta.get(a.id);
+        const mb = botMeta.get(b.id);
+        if (ma.rank !== mb.rank) return ma.rank - mb.rank;
+        if (ma.rank === 0 && ma.wrongKey !== mb.wrongKey) {
+          const gcDiff = (groupCounts.get(mb.wrongKey) || 0) - (groupCounts.get(ma.wrongKey) || 0);
+          if (gcDiff !== 0) return gcDiff;
+          return ma.wrongKey.localeCompare(mb.wrongKey);
+        }
+        return compareIds(a.id, b.id);
+      });
+    }
+    return [...filteredBots].sort((a, b) => compareSortVal(getCellValue(a, sort.col), getCellValue(b, sort.col), sort.col, sort.dir));
+  }, [filteredBots, sort, hasFwFilters, activeFwComps, fwStats.expectedMap]);
 
   const alertBots = useMemo(() => {
     return filteredBots
@@ -587,6 +725,9 @@ export default function DashboardView({
   }
 
   function colHeaderLabel(col) {
+    if (col.startsWith(FW_VERSIONS_PREFIX)) {
+      return `${col.slice(FW_VERSIONS_PREFIX.length)} version`;
+    }
     return catalogForTypeMap.get(col)?.label || col;
   }
 
@@ -678,8 +819,9 @@ export default function DashboardView({
       if (item) {
         if (item.result === 'match') return badge(`✓ ${val || item.actual}`, 'b-ok');
         if (item.result === 'mismatch') return badge(`✕ ${val || item.actual}`, 'b-bad', `Expected: ${item.expected}`);
-        if (item.result === 'unknown') return badge('? missing', 'b-warn', `Expected: ${item.expected}`);
+        if (item.result === 'unknown') return badge(`? ${item.actual || 'missing'}`, 'b-warn', `Expected: ${item.expected}`);
       }
+      if (bot.fw_status === 'unreadable') return badge('? unreadable', 'b-warn', bot.fw_error || 'Firmware unreadable');
       if (!val) return <span style={{ color: 'var(--soft)' }}>—</span>;
       return <span className="mono">{String(val)}</span>;
     }
@@ -817,6 +959,23 @@ export default function DashboardView({
   }
 
   const activeFilterChips = [];
+  for (const comp of activeFwComps) {
+    const sel = fwFilters[comp];
+    const parts = [];
+    if (sel.statuses.includes('ok')) parts.push('ok');
+    if (sel.statuses.includes('wrong') || sel.wrongVersions.length > 0) {
+      if (sel.wrongVersions.length === 1) parts.push(`wrong (${sel.wrongVersions[0]})`);
+      else if (sel.wrongVersions.length > 1) parts.push(`wrong (${sel.wrongVersions.length} versions)`);
+      else parts.push('wrong');
+    }
+    if (sel.statuses.includes('notReported')) parts.push('not reported');
+    activeFilterChips.push({
+      key: `fw-panel-${comp}`,
+      spotlight: true,
+      label: `${comp}: ${parts.join(', ')}`,
+      clear: () => handleRemoveFwCompFilter(comp),
+    });
+  }
   for (const cf of chartFilters) {
     const colText = formatSpotlightColNames(cf.spotlightCols);
     activeFilterChips.push({
@@ -846,6 +1005,7 @@ export default function DashboardView({
     setOnlyAlerts(false);
     setFwComp('');
     setChartFilters([]);
+    setFwFilters({});
     setFocusColReq(null);
     setOnlyMismatches(false);
     setFailCheckFilter('');
@@ -881,6 +1041,18 @@ export default function DashboardView({
             <button type="button" className={typeFilter === 'HTM' ? 'active' : ''} onClick={() => handleSelectType('HTM')}>HTM ({typeCounts.htm})</button>
             <button type="button" className={typeFilter === 'VTM' ? 'active' : ''} onClick={() => handleSelectType('VTM')}>VTM ({typeCounts.vtm})</button>
           </div>
+
+          <button
+            type="button"
+            className={`small dash-fw-trigger${fwDrawerOpen || hasFwFilters ? ' primary' : ''}`}
+            onClick={() => setFwDrawerOpen((v) => !v)}
+            aria-expanded={fwDrawerOpen}
+          >
+            <span>Firmware</span>
+            {hasFwFilters ? (
+              <span className="dash-fw-badge">{activeFwComps.length}</span>
+            ) : null}
+          </button>
 
           <label className="v2-chk dash-dead-toggle" title="Show or hide dead bots (bot_status = dead_bot)">
             <input
@@ -1558,6 +1730,17 @@ export default function DashboardView({
         importsCount={imports ? imports.length : 0}
         localThresholds={effectiveThresholds}
         onClose={() => setSelectedBotId(null)}
+      />
+
+      <FirmwareDrawer
+        open={fwDrawerOpen}
+        typeFilter={typeFilter}
+        stats={fwStats}
+        fwFilters={fwFilters}
+        onToggleStatus={handleToggleFwStatus}
+        onToggleWrongVersion={handleToggleFwWrongVersion}
+        onClearAll={() => setFwFilters({})}
+        onClose={() => setFwDrawerOpen(false)}
       />
     </div>
   );
