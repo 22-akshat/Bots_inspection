@@ -1,34 +1,21 @@
 'use client';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useMemo, useState } from 'react';
 
 function pctLabel(pct) {
-  const rounded = Math.round(pct);
-  return `${rounded}%`;
+  return `${Math.round(pct)}%`;
 }
 
-export default function FirmwareDrawer({
-  open,
+export default function FirmwarePanel({
   typeFilter,
   stats,
   fwFilters = {},
   onToggleStatus,
   onToggleWrongVersion,
   onClearAll,
-  onClose,
 }) {
   const [query, setQuery] = useState('');
   const [showOnlyMismatched, setShowOnlyMismatched] = useState(true);
-  const drawerRef = useRef(null);
-
-  useEffect(() => {
-    if (!open) return;
-    drawerRef.current?.focus();
-    function onKey(e) {
-      if (e.key === 'Escape') onClose();
-    }
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [open, onClose]);
+  const [mobileOpen, setMobileOpen] = useState(false);
 
   const q = query.trim().toLowerCase();
 
@@ -56,58 +43,52 @@ export default function FirmwareDrawer({
     return { visibleRows: visible, collapsedAllMatch: collapsed };
   }, [stats, q, showOnlyMismatched, fwFilters]);
 
-  if (!open) return null;
-
   const hasFilters = Boolean(stats?.hasFilters);
   const totalReachable = stats?.totalReachable ?? 0;
   const matchedCount = stats?.matchedCount ?? totalReachable;
+  const mismatchedCount = stats?.mismatchedComponents?.length ?? 0;
 
   return (
-    <>
-      <div className="v2-backdrop" onClick={onClose} aria-hidden="true" />
-      <aside
-        ref={drawerRef}
-        className="v2-drawer fw-drawer"
-        role="dialog"
-        aria-modal="true"
-        aria-label={`${typeFilter} Firmware components`}
-        tabIndex={-1}
-      >
-        <div className="fw-drawer-head">
-          <div className="fw-drawer-title-wrap">
-            <h2 className="fw-drawer-title">{typeFilter} Firmware</h2>
-            <span className="v2-badge b-neu">{stats?.components?.length || 0} components</span>
-          </div>
-          <button
-            type="button"
-            className="small fw-drawer-close"
-            onClick={onClose}
-            aria-label="Close Firmware panel"
-          >
-            ✕
-          </button>
+    <aside className="v2-card fw-panel" aria-label={`${typeFilter} Firmware`}>
+      <div className="fw-panel-head">
+        <div className="fw-panel-title-wrap">
+          <h2 className="fw-panel-title">{typeFilter} Firmware</h2>
+          <span className={`v2-badge ${mismatchedCount > 0 ? 'b-bad' : 'b-ok'}`}>
+            {mismatchedCount > 0 ? `${mismatchedCount} mismatched` : '✓ all match'}
+          </span>
         </div>
 
-        <div className="fw-drawer-controls">
+        <button
+          type="button"
+          className="small fw-panel-collapse-btn"
+          onClick={() => setMobileOpen((v) => !v)}
+          aria-expanded={mobileOpen}
+        >
+          {mobileOpen ? '▴ Hide' : '▾ Show'}
+        </button>
+      </div>
+
+      <div className={`fw-panel-collapsible${mobileOpen ? ' is-open' : ''}`}>
+        <div className="fw-panel-controls">
           <input
             type="search"
-            className="fw-drawer-search"
+            className="fw-panel-search"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Search component..."
             aria-label="Search firmware component"
           />
 
-          <div className="fw-drawer-meta-row">
-            <span className="fw-drawer-match-text">
+          <div className="fw-panel-meta-row">
+            <span className="fw-panel-match-text">
               {hasFilters ? (
                 <><strong>{matchedCount}</strong> {matchedCount === 1 ? 'bot' : 'bots'} match</>
               ) : (
-                <>{totalReachable} reachable {typeFilter} bots</>
+                <>{totalReachable} reachable {typeFilter}</>
               )}
             </span>
 
-            <div className="fw-drawer-actions">
+            <div className="fw-panel-actions">
               <label className="v2-chk fw-mismatch-toggle">
                 <input
                   type="checkbox"
@@ -128,9 +109,9 @@ export default function FirmwareDrawer({
           </div>
         </div>
 
-        <div className="fw-drawer-body">
+        <div className="fw-panel-body">
           {visibleRows.length === 0 && collapsedAllMatch.length === 0 ? (
-            <div className="muted" style={{ fontSize: 13, padding: '16px 4px' }}>
+            <div className="muted" style={{ fontSize: 12.5, padding: '12px 2px' }}>
               No firmware components match &ldquo;{query.trim()}&rdquo;.
             </div>
           ) : null}
@@ -149,6 +130,23 @@ export default function FirmwareDrawer({
               const wrongSelected = sel.statuses.includes('wrong') || sel.wrongVersions.length > 0;
               const nrSelected = sel.statuses.includes('notReported');
 
+              if (c.isAllMatch && !okSelected) {
+                return (
+                  <button
+                    key={c.component}
+                    type="button"
+                    className="fw-allmatch-row"
+                    data-fw-comp={c.component}
+                    onClick={() => onToggleStatus(c.component, 'ok')}
+                    title={`${c.component} — exp: ${c.expected} (${c.okCount} ok). Click to filter.`}
+                  >
+                    <span className="mono fw-allmatch-name">{c.component}</span>
+                    <span className="mono fw-allmatch-exp">✓ {c.expected}</span>
+                    <span className="fw-allmatch-cnt">{c.okCount} ok</span>
+                  </button>
+                );
+              }
+
               const countParts = [`${c.okCount} ok`, `${c.wrongCount} wrong`];
               if (c.notReportedCount > 0) countParts.push(`${c.notReportedCount} ?`);
 
@@ -160,19 +158,8 @@ export default function FirmwareDrawer({
               return (
                 <div key={c.component} className="fw-comp-row" data-fw-comp={c.component}>
                   <div className="fw-comp-top">
-                    <div className="fw-comp-name-wrap">
-                      <span className="mono fw-comp-name">{c.component}</span>
-                      <span className="mono muted fw-comp-exp" title={`Expected: ${c.expected}`}>
-                        exp: {c.expected}
-                      </span>
-                    </div>
-                    <span className="fw-comp-counts">
-                      {c.isAllMatch ? (
-                        <span className="fw-all-match-tag">✓ all match ({c.okCount})</span>
-                      ) : (
-                        countParts.join(' · ')
-                      )}
-                    </span>
+                    <span className="mono fw-comp-name">{c.component}</span>
+                    <span className="fw-comp-counts">{countParts.join(' · ')}</span>
                   </div>
 
                   {c.totalCount === 0 ? (
@@ -213,7 +200,7 @@ export default function FirmwareDrawer({
                           className={`fw-bar-seg fw-seg-wrong${wrongSelected ? ' selected' : ''}`}
                           style={{ flexGrow: c.wrongCount }}
                           onClick={() => onToggleStatus(c.component, 'wrong')}
-                          title={`${c.component}: ${c.wrongCount} bots wrong version (${pctLabel(c.wrongPct)}). Click to filter & see versions.`}
+                          title={`${c.component}: ${c.wrongCount} bots wrong version (${pctLabel(c.wrongPct)}). Click to filter.`}
                         >
                           {c.wrongPct >= 9 ? (
                             <span className="fw-seg-label">{wrongSelected ? '✓ ' : ''}{pctLabel(c.wrongPct)}</span>
@@ -237,28 +224,45 @@ export default function FirmwareDrawer({
                     </div>
                   )}
 
-                  {wrongSelected && c.wrongVersions.length > 0 ? (
-                    <div className="fw-wrong-sublist" role="list" aria-label={`${c.component} wrong versions`}>
+                  {c.totalCount > 0 ? (
+                    <div className="fw-ver-list">
+                      <button
+                        type="button"
+                        className={`fw-ver-line fw-ver-ok${okSelected ? ' selected' : ''}`}
+                        onClick={() => onToggleStatus(c.component, 'ok')}
+                        title={`Expected: ${c.expected} — ${c.okCount} ${c.okCount === 1 ? 'bot' : 'bots'}`}
+                      >
+                        <span className="mono fw-ver-text">✓ exp: {c.expected}</span>
+                        <span className="fw-ver-cnt">{c.okCount} {c.okCount === 1 ? 'bot' : 'bots'}</span>
+                      </button>
+
                       {c.wrongVersions.map((vr) => {
                         const verSelected = sel.wrongVersions.includes(vr.version);
                         return (
                           <button
                             key={vr.version}
                             type="button"
-                            role="listitem"
-                            className={`fw-wrong-ver-btn${verSelected ? ' selected' : ''}`}
+                            className={`fw-ver-line fw-ver-wrong${verSelected ? ' selected' : ''}`}
                             onClick={() => onToggleWrongVersion(c.component, vr.version)}
-                            title={`${vr.version} — ${vr.count} ${vr.count === 1 ? 'bot' : 'bots'}. Click to filter.`}
+                            title={`${vr.version} — ${vr.count} ${vr.count === 1 ? 'bot' : 'bots'}`}
                           >
-                            <span className="mono fw-wrong-ver-str">
-                              {verSelected ? '✓ ' : ''}{vr.version}
-                            </span>
-                            <span className="fw-wrong-ver-cnt">
-                              {vr.count} {vr.count === 1 ? 'bot' : 'bots'}
-                            </span>
+                            <span className="mono fw-ver-text">✕ {vr.version}</span>
+                            <span className="fw-ver-cnt">— {vr.count} {vr.count === 1 ? 'bot' : 'bots'}</span>
                           </button>
                         );
                       })}
+
+                      {c.notReportedCount > 0 ? (
+                        <button
+                          type="button"
+                          className={`fw-ver-line fw-ver-nr${nrSelected ? ' selected' : ''}`}
+                          onClick={() => onToggleStatus(c.component, 'notReported')}
+                          title={`not reported — ${c.notReportedCount} ${c.notReportedCount === 1 ? 'bot' : 'bots'}`}
+                        >
+                          <span className="mono fw-ver-text">? not reported</span>
+                          <span className="fw-ver-cnt">— {c.notReportedCount} {c.notReportedCount === 1 ? 'bot' : 'bots'}</span>
+                        </button>
+                      ) : null}
                     </div>
                   ) : null}
                 </div>
@@ -278,7 +282,7 @@ export default function FirmwareDrawer({
             </button>
           ) : null}
         </div>
-      </aside>
-    </>
+      </div>
+    </aside>
   );
 }

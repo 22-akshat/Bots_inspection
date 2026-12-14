@@ -20,7 +20,7 @@ import {
   numFieldValue,
   pctBucket,
 } from '@/lib/summary-metrics';
-import { FW_VERSIONS_PREFIX, HTM_SPEED_COL, VTM_SPEED_COL } from '@/lib/constants';
+import { HTM_SPEED_COL, VTM_SPEED_COL } from '@/lib/constants';
 
 function toneFill(tone, isPending = false) {
   if (tone === 'ok') return 'f-ok';
@@ -144,56 +144,6 @@ function VdaVerticalCard({ domId, highlighted, vda, typeFilter, activeVda, onSel
               })}
             </div>
           </div>
-        </div>
-      )}
-    </CardShell>
-  );
-}
-
-function FwCard({ domId, highlighted, fw, activeChartIds, onSelectStatus, onSelectComp }) {
-  const badgeText = fw.wrong > 0 ? `✕ ${fw.wrong} wrong` : (fw.unknown > 0 ? `? ${fw.unknown} unk` : '✓ all match');
-  const badgeTone = fw.wrong > 0 ? 'b-bad' : (fw.unknown > 0 ? 'b-warn' : 'b-ok');
-  return (
-    <CardShell
-      domId={domId}
-      highlighted={highlighted}
-      title="Firmware (FW)"
-      subtitle="Baseline match vs wrong vs unknown"
-      badgeText={badgeText}
-      badgeTone={badgeTone}
-    >
-      <div className="sum-stat-pills">
-        <button type="button" className={`sum-mini-pill tone-ok${activeChartIds.has('fw-match') ? ' selected' : ''}`} onClick={() => onSelectStatus('match')}>
-          <span>✓ Match</span>
-          <strong>{fw.match}</strong>
-        </button>
-        <button type="button" className={`sum-mini-pill tone-crit${activeChartIds.has('fw-differs') ? ' selected' : ''}`} onClick={() => onSelectStatus('differs')}>
-          <span>✕ Wrong</span>
-          <strong>{fw.wrong}</strong>
-        </button>
-        <button type="button" className={`sum-mini-pill tone-warn${activeChartIds.has('fw-unknown') ? ' selected' : ''}`} onClick={() => onSelectStatus('unknown')}>
-          <span>? Unk</span>
-          <strong>{fw.unknown}</strong>
-        </button>
-      </div>
-
-      {fw.wrongComponents.length === 0 ? (
-        <div style={{ fontSize: 12, color: 'var(--ok)', fontWeight: 600 }}>✓ All checked FW components match.</div>
-      ) : (
-        <div style={{ maxHeight: 108, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 4 }}>
-          {fw.wrongComponents.map((c) => (
-            <button
-              key={c.component}
-              type="button"
-              className={`v2-bar-row sum-bar-row clickable${activeChartIds.has(`fwComp-${c.component}`) ? ' selected' : ''}`}
-              onClick={() => onSelectComp(c.component)}
-              title={`Expected: ${c.expected} — click to filter table`}
-            >
-              <div className="v2-bar-label mono">{c.component}</div>
-              <div className="v2-bar-track sum-bar-track"><div className="v2-bar-fill f-crit" style={{ width: `${c.pct}%`, minWidth: c.count > 0 ? 6 : 0 }} /></div>
-              <div className="v2-bar-val"><strong>{c.count}</strong></div>
-            </button>
-          ))}
         </div>
       )}
     </CardShell>
@@ -661,31 +611,6 @@ export default function FleetSummarySection({
     />
   );
 
-  const fwCard = (
-    <FwCard
-      domId={cardId('fw')}
-      highlighted={focusedCardKey === 'fw'}
-      fw={s.fw}
-      activeChartIds={activeChartIds}
-      onSelectStatus={(st) => emit({
-        kind: 'chart',
-        group: 'fw',
-        key: `fw-${st}`,
-        filterText: `FW = ${st === 'match' ? 'on baseline' : st === 'differs' ? 'wrong' : 'unknown'}`,
-        spotlightCols: ['fw_differs'],
-        predicate: (b) => !b.is_dead && (st === 'unknown' ? (b.fw_status !== 'match' && b.fw_status !== 'differs') : b.fw_status === st),
-      })}
-      onSelectComp={(comp) => emit({
-        kind: 'fwComp',
-        group: 'fwComp',
-        key: `fwComp-${comp}`,
-        fwComp: comp,
-        filterText: `FW comp = ${comp}`,
-        spotlightCols: [`${FW_VERSIONS_PREFIX}${comp}`, 'fw_differs'],
-      })}
-    />
-  );
-
   const speedCard = (
     <DiscreteBarCard
       domId={cardId('speed')}
@@ -839,7 +764,6 @@ export default function FleetSummarySection({
       {typeFilter === 'HTM' ? (
         <div className="sum-cards-grid">
           {vdaCard}
-          {fwCard}
           {lidarCard}
           <MapCard
             domId={cardId('map')}
@@ -889,7 +813,6 @@ export default function FleetSummarySection({
       ) : (
         <div className="sum-cards-grid">
           {vdaCard}
-          {fwCard}
           {speedCard}
           {timeCard}
           {diskRamCard}

@@ -4,7 +4,7 @@ import Link from 'next/link';
 import { useBaselines } from './BaselineContext';
 import { BotDetailDrawer } from './BotDrawer';
 import FleetSummarySection from './FleetSummarySection';
-import FirmwareDrawer from './FirmwareDrawer';
+import FirmwarePanel from './FirmwarePanel';
 import HealthStrip from './HealthStrip';
 import InlineColumnsPanel from './InlineColumnsPanel';
 import { distributions } from '@/lib/analysis';
@@ -158,7 +158,6 @@ export default function DashboardView({
   const [selectedBotId, setSelectedBotId] = useState(null);
   const [columnsOpen, setColumnsOpen] = useState(false);
   const [showDeadBots, setShowDeadBots] = useState(true);
-  const [fwDrawerOpen, setFwDrawerOpen] = useState(false);
   const [fwFilters, setFwFilters] = useState({});
 
   const tableCardRef = useRef(null);
@@ -1042,18 +1041,6 @@ export default function DashboardView({
             <button type="button" className={typeFilter === 'VTM' ? 'active' : ''} onClick={() => handleSelectType('VTM')}>VTM ({typeCounts.vtm})</button>
           </div>
 
-          <button
-            type="button"
-            className={`small dash-fw-trigger${fwDrawerOpen || hasFwFilters ? ' primary' : ''}`}
-            onClick={() => setFwDrawerOpen((v) => !v)}
-            aria-expanded={fwDrawerOpen}
-          >
-            <span>Firmware</span>
-            {hasFwFilters ? (
-              <span className="dash-fw-badge">{activeFwComps.length}</span>
-            ) : null}
-          </button>
-
           <label className="v2-chk dash-dead-toggle" title="Show or hide dead bots (bot_status = dead_bot)">
             <input
               type="checkbox"
@@ -1111,22 +1098,36 @@ export default function DashboardView({
         onClearHealthFilter={activeHealthFilter ? () => removeChartFilter(activeHealthFilter) : null}
       />
 
-      {/* 3. TYPE-SPECIFIC SUMMARY SECTION */}
-      <FleetSummarySection
-        typeFilter={typeFilter}
-        fleetBots={fleet.bots}
-        vdaDistRows={dist?.vda?.[typeFilter] || []}
-        expectedByType={fleet.baselines?.expected_by_type}
-        summary={typeSummary}
-        activeVda={vdaFilter}
-        activeChartIds={activeChartIds}
-        showDeadBots={showDeadBots}
-        onRevealDeadBots={() => handleToggleShowDeadBots(true)}
-        onSelectTableFilter={handleSelectTableFilter}
-      />
+      {/* 3. WORKSPACE: LEFT (Summary + Table) & RIGHT (Permanent Sticky Firmware Panel) */}
+      <div className="dash-workspace-grid">
+        <div className="dash-workspace-summary">
+          <FleetSummarySection
+            typeFilter={typeFilter}
+            fleetBots={fleet.bots}
+            vdaDistRows={dist?.vda?.[typeFilter] || []}
+            expectedByType={fleet.baselines?.expected_by_type}
+            summary={typeSummary}
+            activeVda={vdaFilter}
+            activeChartIds={activeChartIds}
+            showDeadBots={showDeadBots}
+            onRevealDeadBots={() => handleToggleShowDeadBots(true)}
+            onSelectTableFilter={handleSelectTableFilter}
+          />
+        </div>
 
-      {/* 3. MAIN TABLE (full width below summary) */}
-      <section ref={tableCardRef} className="v2-card" aria-label="Main fleet table">
+        <div className="dash-workspace-fw">
+          <FirmwarePanel
+            typeFilter={typeFilter}
+            stats={fwStats}
+            fwFilters={fwFilters}
+            onToggleStatus={handleToggleFwStatus}
+            onToggleWrongVersion={handleToggleFwWrongVersion}
+            onClearAll={() => setFwFilters({})}
+          />
+        </div>
+
+        {/* MAIN TABLE */}
+        <section ref={tableCardRef} className="v2-card dash-workspace-table" aria-label="Main fleet table">
         <div className="v2-card-head">
           <div className="v2-subtabs">
             <button type="button" className={`v2-subtab${activeTab === 'all' ? ' active' : ''}`} onClick={() => setActiveTab('all')}>
@@ -1720,6 +1721,7 @@ export default function DashboardView({
             </div>
           ) : null}
       </section>
+      </div>
 
       <BotDetailDrawer
         bot={selectedBot}
@@ -1730,17 +1732,6 @@ export default function DashboardView({
         importsCount={imports ? imports.length : 0}
         localThresholds={effectiveThresholds}
         onClose={() => setSelectedBotId(null)}
-      />
-
-      <FirmwareDrawer
-        open={fwDrawerOpen}
-        typeFilter={typeFilter}
-        stats={fwStats}
-        fwFilters={fwFilters}
-        onToggleStatus={handleToggleFwStatus}
-        onToggleWrongVersion={handleToggleFwWrongVersion}
-        onClearAll={() => setFwFilters({})}
-        onClose={() => setFwDrawerOpen(false)}
       />
     </div>
   );
