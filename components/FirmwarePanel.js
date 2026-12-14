@@ -165,8 +165,14 @@ export default function FirmwarePanel({
                       </div>
 
                       <div className="fw-group-bots" aria-label={`${g.name} bot IDs`}>
-                        {g.botIds.map((id) => (
-                          <span key={id} className="mono fw-group-bot-pill">{id}</span>
+                        {(g.bots || []).map((b) => (
+                          <span
+                            key={b.id}
+                            className={`mono fw-group-bot-pill${b.is_dead && b.has_cached_data ? ' is-cached' : ''}`}
+                            title={b.is_dead && b.has_cached_data ? `Bot ${b.id} (cached #${b.stale_from?.importId})` : undefined}
+                          >
+                            {b.id}
+                          </span>
                         ))}
                       </div>
 
@@ -178,8 +184,15 @@ export default function FirmwarePanel({
                           ].filter(Boolean).join(' · ')}
                         </div>
                       ) : g.id === 'group-1' ? (
-                        <div className="fw-group-note muted">
-                          All {groupsData?.totalComponents || 0} components{g.isBaseline ? ' · matches baseline' : ''}
+                        <div className="fw-group-diffs">
+                          <div className="fw-group-note muted">
+                            All {groupsData?.totalComponents || 0} components{g.isBaseline ? ' · matches baseline' : ''}
+                          </div>
+                          {g.nrComponents?.length > 0 ? (
+                            <div className="mono fw-group-diff-row fw-group-diff-nr" title={`n/r: ${g.nrComponents.join(', ')}`}>
+                              n/r: {g.nrComponents.join(', ')}
+                            </div>
+                          ) : null}
                         </div>
                       ) : (
                         <div className="fw-group-diffs">
@@ -190,7 +203,7 @@ export default function FirmwarePanel({
                               title={`${d.component}: ${d.version} (Group 1: ${d.group1Version})`}
                             >
                               <span className="fw-group-diff-comp">{d.component}:</span>{' '}
-                              <span className="fw-group-diff-ver">{d.version}</span>{' '}
+                              <span className={d.isNotReported ? 'fw-group-diff-nr' : 'fw-group-diff-ver'}>{d.version}</span>{' '}
                               <span className="muted">(Group 1: {d.group1Version})</span>
                             </div>
                           ))}

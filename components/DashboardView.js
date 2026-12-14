@@ -740,7 +740,7 @@ export default function DashboardView({
     setSelectedGroupIds(next);
 
     if (!exists) {
-      if (group.isUnknown && group.deadCount > 0 && !showDeadBots) {
+      if (((group.isUnknown && group.deadCount > 0) || (group.bots || []).some((b) => b.is_dead)) && !showDeadBots) {
         handleToggleShowDeadBots(true);
       }
       const diffs = group.diffComponents || [];
