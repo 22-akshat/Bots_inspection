@@ -1024,7 +1024,6 @@ input[type="password"],input[type="number"]{font:inherit;font-size:12.5px;paddin
 .sum-card-compact:hover{box-shadow:var(--shadow-hover)}
 .sum-card-compact.clickable:hover{border-color:var(--accent)}
 .sum-card-compact.selected{border-color:var(--accent);box-shadow:0 0 0 2px var(--accent)}
-.sum-card-compact.health-card-focus{border-color:var(--accent);box-shadow:0 0 0 2px color-mix(in srgb,var(--accent) 45%,transparent)}
 .sum-card-head{padding:14px 16px 8px;gap:8px;border-bottom:0;background:var(--panel)}
 .sum-card-sub{font-size:11.5px;line-height:1.3;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:260px}
 .sum-card-body{padding:6px 16px 16px;gap:10px;flex:1;justify-content:center}
@@ -1065,7 +1064,7 @@ input[type="password"],input[type="number"]{font:inherit;font-size:12.5px;paddin
 .inline-col-chk.is-on{font-weight:600}
 .inline-col-chk-label{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 
-/* Health strip: Hero Card + 3 Stat Cards + Check Chips + Dead Bots */
+/* Health strip: Hero Card + 3 Stat Cards + Dead Bots */
 .hs-shell{display:flex;flex-direction:column;gap:var(--space-4)}
 .hs-hero-grid{display:grid;grid-template-columns:minmax(290px,1.25fr) minmax(0,1.75fr);gap:var(--space-4);align-items:stretch}
 @media (max-width:1180px){.hs-hero-grid{grid-template-columns:1fr}}
@@ -1095,17 +1094,6 @@ input[type="password"],input[type="number"]{font:inherit;font-size:12.5px;paddin
 .hs-stat-val.tone-warn{color:var(--warn)}
 .hs-stat-val.tone-unk{color:var(--unk)}
 .hs-stat-sub{font-size:11.5px;color:var(--soft);font-weight:500}
-
-.hs-chips-bar{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius-card);padding:12px 14px;box-shadow:var(--shadow-card);display:flex;flex-wrap:wrap;gap:8px;align-items:center}
-.hs-chips-row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;flex:1}
-.hs-chip{display:inline-flex;align-items:center;gap:7px;padding:7px 14px;border-radius:var(--radius-pill);font-size:12.5px;font-weight:650;border:1px solid var(--border-strong);background:var(--surface-subtle);color:var(--fg);cursor:pointer;line-height:1.2;transition:background .12s ease,border-color .12s ease,transform .08s ease}
-.hs-chip:hover{transform:translateY(-1px);border-color:var(--accent);background:var(--panel)}
-.hs-chip-ok{color:var(--ok);background:var(--ok-bg);border-color:var(--ok-bd)}
-.hs-chip-bad{color:var(--crit);background:var(--crit-bg);border-color:var(--crit-bd)}
-.hs-chip-warn{color:var(--warn);background:var(--warn-bg);border-color:var(--warn-bd)}
-.hs-chip.selected{background:var(--chip-selected-bg);color:var(--chip-selected-fg);border-color:transparent;box-shadow:0 3px 10px color-mix(in srgb,var(--accent-strong) 28%,transparent)}
-.hs-chip.selected .hs-chip-stat{opacity:.95}
-.hs-chip-stat{font-variant-numeric:tabular-nums;font-weight:750}
 
 .hs-dead-card{background:var(--dead-card-bg);border:1px solid var(--line);border-radius:var(--radius-card);box-shadow:var(--shadow-card);display:flex;flex-direction:column;overflow:hidden;min-width:0}
 .hs-dead-head{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;padding:14px 18px;border-bottom:1px solid var(--line)}

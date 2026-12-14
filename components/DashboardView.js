@@ -11,7 +11,6 @@ import { FW_VERSIONS_PREFIX } from '@/lib/constants';
 import { DEFAULT_LOCAL_THRESHOLDS } from '@/lib/column-meta';
 import {
   evalBotDiscrete,
-  evaluateBotHealthCheck,
   evaluateTypeHealth,
   sameDiscreteValue,
 } from '@/lib/health-rules';
@@ -429,25 +428,6 @@ export default function DashboardView({
     if (firstFocusCol) {
       setFocusColReq({ col: firstFocusCol, nonce: Date.now() });
     }
-  }
-
-  function handleClickHealthChip({ check, filterStatus, filterKey, chartDomId }) {
-    const expForType = fleet.baselines?.expected_by_type?.[typeFilter] || {};
-    const statusLabel = filterStatus === 'fail'
-      ? 'fail'
-      : (filterStatus === 'not_reported' ? 'not reported' : 'columns spotlighted');
-    handleSelectTableFilter({
-      kind: 'health',
-      group: 'health-chip',
-      key: filterKey,
-      cardKey: check.cardKey,
-      scrollToChartId: chartDomId,
-      filterText: `${check.label} (${statusLabel})`,
-      spotlightCols: check.spotlightCols,
-      predicate: filterStatus === 'ok'
-        ? (b) => !b.is_dead
-        : (b) => !b.is_dead && evaluateBotHealthCheck(check.key, b, typeFilter, typeSummary, expForType).status === filterStatus,
-    });
   }
 
   function handleFilterDeadFromHealth() {
@@ -947,12 +927,11 @@ export default function DashboardView({
         </div>
       </header>
 
-      {/* 2. HEALTH STRIP (hero + stat cards + check chips + dead bots) */}
+      {/* 2. HEALTH STRIP (hero + stat cards + dead bots) */}
       <HealthStrip
         health={healthModel}
         activeHealthFilterKey={activeHealthFilter?.key || ''}
         activeChartIds={activeChartIds}
-        onClickCheckChip={handleClickHealthChip}
         onSelectBot={(botId) => setSelectedBotId(botId)}
         onFilterReachableInTable={handleFilterReachableFromHealth}
         onFilterDeadInTable={handleFilterDeadFromHealth}
@@ -969,7 +948,6 @@ export default function DashboardView({
         summary={typeSummary}
         activeVda={vdaFilter}
         activeChartIds={activeChartIds}
-        focusedCardKey={activeHealthFilter?.cardKey || ''}
         showDeadBots={showDeadBots}
         onRevealDeadBots={() => handleToggleShowDeadBots(true)}
         onSelectTableFilter={handleSelectTableFilter}

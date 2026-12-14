@@ -1,5 +1,4 @@
 'use client';
-import { healthCardDomId } from '@/lib/health-rules';
 
 function CornerArrowIcon() {
   return (
@@ -14,7 +13,6 @@ export default function HealthStrip({
   health,
   activeHealthFilterKey = '',
   activeChartIds = new Set(),
-  onClickCheckChip,
   onSelectBot,
   onFilterReachableInTable = null,
   onFilterDeadInTable = null,
@@ -78,7 +76,7 @@ export default function HealthStrip({
 
             {activeHealthFilterKey && onClearHealthFilter ? (
               <button type="button" className="hs-hero-clear-btn" onClick={onClearHealthFilter}>
-                Clear check filter
+                Clear filter
               </button>
             ) : null}
           </div>
@@ -115,49 +113,7 @@ export default function HealthStrip({
         </div>
       </div>
 
-      {/* 2. CHECK CHIPS PILL ROW */}
-      <div className="hs-chips-bar">
-        <div className="hs-chips-row" role="list" aria-label={`${typeFilter} health checks`}>
-          {checks.map((chk) => {
-            const isFail = chk.state === 'fail';
-            const isNr = chk.state === 'not_reported';
-            const chipCls = isFail ? 'hs-chip-bad' : (isNr ? 'hs-chip-warn' : 'hs-chip-ok');
-            const filterStatus = isFail ? 'fail' : (isNr ? 'not_reported' : 'ok');
-            const filterKey = `health-${chk.key}-${filterStatus}`;
-            const isSelected = activeHealthFilterKey === filterKey;
-
-            const statusBadge = isFail
-              ? `✕ ${chk.failCount}`
-              : (isNr ? `? ${chk.notReportedCount}` : '✓');
-
-            const tipParts = [`${chk.label}: ${chk.passCount} pass`];
-            if (chk.failCount > 0) tipParts.push(`${chk.failCount} fail`);
-            if (chk.notReportedCount > 0) tipParts.push(`${chk.notReportedCount} not reported`);
-            tipParts.push('click to scroll to chart & spotlight columns in table');
-
-            return (
-              <button
-                key={chk.key}
-                type="button"
-                role="listitem"
-                className={`hs-chip ${chipCls}${isSelected ? ' selected' : ''}`}
-                title={tipParts.join(' · ')}
-                onClick={() => onClickCheckChip({
-                  check: chk,
-                  filterStatus,
-                  filterKey,
-                  chartDomId: healthCardDomId(typeFilter, chk.cardKey),
-                })}
-              >
-                <span className="hs-chip-label">{chk.label}</span>
-                <span className="hs-chip-stat">{statusBadge}</span>
-              </button>
-            );
-          })}
-        </div>
-      </div>
-
-      {/* 3. DEAD BOTS CARD */}
+      {/* 2. DEAD BOTS CARD */}
       <div className="hs-dead-card" role="region" aria-label={`Dead ${typeFilter} bots`}>
         <div className="hs-dead-head">
           <div className="hs-dead-title-wrap">
