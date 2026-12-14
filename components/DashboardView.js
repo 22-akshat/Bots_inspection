@@ -12,8 +12,10 @@ import { FW_VERSIONS_PREFIX } from '@/lib/constants';
 import { DEFAULT_LOCAL_THRESHOLDS } from '@/lib/column-meta';
 import {
   botMatchesFwFilters,
+  buildAllFwFilters,
   buildFwComponentStats,
   buildFwGroups,
+  buildWrongFwFilters,
   evaluateBotFwComponent,
 } from '@/lib/fw-stats';
 import {
@@ -161,6 +163,7 @@ export default function DashboardView({
   const [showDeadBots, setShowDeadBots] = useState(true);
   const [fwFilters, setFwFilters] = useState({});
   const [fwMatchMode, setFwMatchMode] = useState('all');
+  const [fwBulkMode, setFwBulkMode] = useState('');
   const [selectedGroupIds, setSelectedGroupIds] = useState([]);
 
   const tableCardRef = useRef(null);
@@ -170,6 +173,7 @@ export default function DashboardView({
   const syncingRef = useRef(null);
   const syncTimerRef = useRef(null);
   const dragRef = useRef(null);
+  const autoAddedFwColsRef = useRef({ HTM: new Set(), VTM: new Set() });
 
   useEffect(() => {
     try {
@@ -439,11 +443,23 @@ export default function DashboardView({
   }
 
   function handleSelectType(nextType) {
+    const prevAuto = autoAddedFwColsRef.current[typeFilter];
+    if (prevAuto && prevAuto.size > 0) {
+      const removeSet = new Set(prevAuto);
+      prevAuto.clear();
+      setVisibleColsByType((prev) => {
+        const cur = prev[typeFilter] || DEFAULT_VISIBLE_COLUMNS;
+        const nextCols = ensurePinnedCols(cur.filter((c) => !removeSet.has(c)));
+        try { localStorage.setItem(`${LS_COLS_PREFIX}${typeFilter}`, JSON.stringify(nextCols)); } catch {}
+        return { ...prev, [typeFilter]: nextCols };
+      });
+    }
     setTypeFilter(nextType);
     setFwComp('');
     setChartFilters([]);
     setFwFilters({});
     setFwMatchMode('all');
+    setFwBulkMode('');
     setSelectedGroupIds([]);
     setFocusColReq(null);
   }
@@ -543,12 +559,32 @@ export default function DashboardView({
       const fwCol = FW_VERSIONS_PREFIX + comp;
       if (catalogForTypeMap.has(fwCol) && !current.includes(fwCol) && !toAdd.includes(fwCol)) {
         toAdd.push(fwCol);
+        autoAddedFwColsRef.current[typeFilter]?.add(fwCol);
       }
     }
     if (toAdd.length > 0) {
       handleSaveCols([...current, ...toAdd]);
     }
   }
+
+  useEffect(() => {
+    const autoSet = autoAddedFwColsRef.current[typeFilter];
+    if (!autoSet || autoSet.size === 0) return;
+    const activeSet = new Set(fwSpotlightCols);
+    const toRemove = [];
+    for (const col of autoSet) {
+      if (!activeSet.has(col)) toRemove.push(col);
+    }
+    if (toRemove.length === 0) return;
+    const removeSet = new Set(toRemove);
+    for (const col of toRemove) autoSet.delete(col);
+    setVisibleColsByType((prev) => {
+      const current = prev[typeFilter] || DEFAULT_VISIBLE_COLUMNS;
+      const nextCols = ensurePinnedCols(current.filter((c) => !removeSet.has(c)));
+      try { localStorage.setItem(`${LS_COLS_PREFIX}${typeFilter}`, JSON.stringify(nextCols)); } catch {}
+      return { ...prev, [typeFilter]: nextCols };
+    });
+  }, [fwSpotlightCols, typeFilter]);
 
   function scrollToFwTable(comp) {
     setActiveTab('all');
@@ -560,22 +596,42 @@ export default function DashboardView({
 
   function handleToggleFwStatus(comp, status) {
     const cur = fwFilters[comp] || { statuses: [], wrongVersions: [] };
-    const isAlreadyOnlyThis =
-      cur.statuses.length === 1 &&
-      cur.statuses[0] === status &&
-      cur.wrongVersions.length === 0;
-
     const next = { ...fwFilters };
-    if (isAlreadyOnlyThis) {
-      delete next[comp];
+    let didSelect = false;
+
+    if (fwBulkMode !== '') {
+      const hasStatus = cur.statuses.includes(status);
+      const nextStatuses = hasStatus
+        ? cur.statuses.filter((s) => s !== status)
+        : [...cur.statuses, status];
+      const nextWrongVersions = status === 'wrong' && hasStatus ? [] : cur.wrongVersions;
+      if (nextStatuses.length === 0 && nextWrongVersions.length === 0) {
+        delete next[comp];
+      } else {
+        next[comp] = { statuses: nextStatuses, wrongVersions: nextWrongVersions };
+      }
+      setFwBulkMode('');
+      didSelect = !hasStatus;
     } else {
-      next[comp] = { statuses: [status], wrongVersions: [] };
+      const isAlreadyOnlyThis =
+        cur.statuses.length === 1 &&
+        cur.statuses[0] === status &&
+        cur.wrongVersions.length === 0;
+      if (isAlreadyOnlyThis) {
+        delete next[comp];
+      } else {
+        next[comp] = { statuses: [status], wrongVersions: [] };
+        didSelect = true;
+      }
     }
 
-    if (Object.keys(next).length === 0) setFwMatchMode('all');
+    if (Object.keys(next).length === 0) {
+      setFwMatchMode('all');
+      setFwBulkMode('');
+    }
     setFwFilters(next);
 
-    if (!isAlreadyOnlyThis) {
+    if (didSelect) {
       ensureFwColsEnabled([comp]);
       scrollToFwTable(comp);
     }
@@ -587,14 +643,16 @@ export default function DashboardView({
     const nextWrongVersions = hasVer
       ? cur.wrongVersions.filter((v) => v !== version)
       : [...cur.wrongVersions, version];
+    const nextStatuses = fwBulkMode !== '' ? cur.statuses : [];
 
     const next = { ...fwFilters };
-    if (nextWrongVersions.length === 0) {
+    if (nextStatuses.length === 0 && nextWrongVersions.length === 0) {
       delete next[comp];
     } else {
-      next[comp] = { statuses: [], wrongVersions: nextWrongVersions };
+      next[comp] = { statuses: nextStatuses, wrongVersions: nextWrongVersions };
     }
 
+    if (fwBulkMode !== '') setFwBulkMode('');
     if (Object.keys(next).length === 0) setFwMatchMode('all');
     setFwFilters(next);
 
@@ -614,11 +672,17 @@ export default function DashboardView({
 
     const next = { ...fwFilters };
     if (allSelected) {
-      delete next[comp];
+      const remainingStatuses = cur.statuses.filter((s) => s !== 'wrong');
+      if (fwBulkMode !== '' && remainingStatuses.length > 0) {
+        next[comp] = { statuses: remainingStatuses, wrongVersions: [] };
+      } else {
+        delete next[comp];
+      }
     } else {
       next[comp] = { statuses: [], wrongVersions: allVers };
     }
 
+    if (fwBulkMode !== '') setFwBulkMode('');
     if (Object.keys(next).length === 0) setFwMatchMode('all');
     setFwFilters(next);
 
@@ -628,26 +692,44 @@ export default function DashboardView({
     }
   }
 
-  function handleSelectAllWrong() {
-    const base = buildFwComponentStats(typeAllBots, fleet.baselines?.expected_by_type?.[typeFilter]?.fw);
-    const next = {};
-    const comps = [];
-    for (const c of base.components) {
-      if (c.wrongCount > 0 && c.wrongVersions.length > 0) {
-        next[c.component] = { statuses: [], wrongVersions: c.wrongVersions.map((v) => v.version) };
-        comps.push(c.component);
-      }
+  function handleToggleSelectWrongFw() {
+    if (fwBulkMode === 'wrong') {
+      handleClearAllFw();
+      return;
     }
-    if (comps.length === 0) return;
+    const { fwFilters: next, components } = buildWrongFwFilters(
+      typeAllBots,
+      fleet.baselines?.expected_by_type?.[typeFilter]?.fw
+    );
+    if (components.length === 0) return;
+    setFwBulkMode('wrong');
     setFwMatchMode('any');
     setFwFilters(next);
-    ensureFwColsEnabled(comps);
-    scrollToFwTable(comps[0]);
+    ensureFwColsEnabled(components);
+    scrollToFwTable(components[0]);
+  }
+
+  function handleToggleSelectAllFw() {
+    if (fwBulkMode === 'all') {
+      handleClearAllFw();
+      return;
+    }
+    const { fwFilters: next, components } = buildAllFwFilters(
+      typeAllBots,
+      fleet.baselines?.expected_by_type?.[typeFilter]?.fw
+    );
+    if (components.length === 0) return;
+    setFwBulkMode('all');
+    setFwMatchMode('any');
+    setFwFilters(next);
+    ensureFwColsEnabled(components);
+    scrollToFwTable(components[0]);
   }
 
   function handleClearAllFw() {
     setFwFilters({});
     setFwMatchMode('all');
+    setFwBulkMode('');
   }
 
   function handleToggleFwGroup(group) {
@@ -684,7 +766,10 @@ export default function DashboardView({
       if (!(comp in prev)) return prev;
       const copy = { ...prev };
       delete copy[comp];
-      if (Object.keys(copy).length === 0) setFwMatchMode('all');
+      if (Object.keys(copy).length === 0) {
+        setFwMatchMode('all');
+        setFwBulkMode('');
+      }
       return copy;
     });
   }
@@ -936,9 +1021,9 @@ export default function DashboardView({
       if (item) {
         if (item.result === 'match') return badge(`✓ ${val || item.actual}`, 'b-ok');
         if (item.result === 'mismatch') return badge(`✕ ${val || item.actual}`, 'b-bad', `Expected: ${item.expected}`);
-        if (item.result === 'unknown') return badge(`? ${item.actual || 'missing'}`, 'b-warn', `Expected: ${item.expected}`);
+        if (item.result === 'unknown') return badge('? not reported', 'b-warn', `${item.actual || 'missing'} (Expected: ${item.expected})`);
       }
-      if (bot.fw_status === 'unreadable') return badge('? unreadable', 'b-warn', bot.fw_error || 'Firmware unreadable');
+      if (bot.fw_status === 'unreadable') return badge('? not reported', 'b-warn', bot.fw_error || 'Firmware unreadable');
       if (!val) return <span style={{ color: 'var(--soft)' }}>—</span>;
       return <span className="mono">{String(val)}</span>;
     }
@@ -1076,22 +1161,38 @@ export default function DashboardView({
   }
 
   const activeFilterChips = [];
-  for (const comp of activeFwComps) {
-    const sel = fwFilters[comp];
-    const parts = [];
-    if (sel.statuses.includes('ok')) parts.push('ok');
-    if (sel.statuses.includes('wrong') || sel.wrongVersions.length > 0) {
-      if (sel.wrongVersions.length === 1) parts.push(`wrong (${sel.wrongVersions[0]})`);
-      else if (sel.wrongVersions.length > 1) parts.push(`wrong (${sel.wrongVersions.length} versions)`);
-      else parts.push('wrong');
-    }
-    if (sel.statuses.includes('notReported')) parts.push('not reported');
+  if (fwBulkMode === 'wrong' && activeFwComps.length > 0) {
     activeFilterChips.push({
-      key: `fw-panel-${comp}`,
+      key: 'fw-bulk-wrong',
       spotlight: true,
-      label: `${comp}: ${parts.join(', ')}`,
-      clear: () => handleRemoveFwCompFilter(comp),
+      label: `Wrong FW (${activeFwComps.length} components)`,
+      clear: handleClearAllFw,
     });
+  } else if (fwBulkMode === 'all' && activeFwComps.length > 0) {
+    activeFilterChips.push({
+      key: 'fw-bulk-all',
+      spotlight: true,
+      label: `All FW (${activeFwComps.length} components)`,
+      clear: handleClearAllFw,
+    });
+  } else {
+    for (const comp of activeFwComps) {
+      const sel = fwFilters[comp];
+      const parts = [];
+      if (sel.statuses.includes('ok')) parts.push('ok');
+      if (sel.statuses.includes('wrong') || sel.wrongVersions.length > 0) {
+        if (sel.wrongVersions.length === 1) parts.push(`wrong (${sel.wrongVersions[0]})`);
+        else if (sel.wrongVersions.length > 1) parts.push(`wrong (${sel.wrongVersions.length} versions)`);
+        else parts.push('wrong');
+      }
+      if (sel.statuses.includes('notReported')) parts.push('not reported');
+      activeFilterChips.push({
+        key: `fw-panel-${comp}`,
+        spotlight: true,
+        label: `${comp}: ${parts.join(', ')}`,
+        clear: () => handleRemoveFwCompFilter(comp),
+      });
+    }
   }
   for (const g of selectedGroups) {
     activeFilterChips.push({
@@ -1132,6 +1233,7 @@ export default function DashboardView({
     setChartFilters([]);
     setFwFilters({});
     setFwMatchMode('all');
+    setFwBulkMode('');
     setSelectedGroupIds([]);
     setFocusColReq(null);
     setOnlyMismatches(false);
@@ -1249,12 +1351,13 @@ export default function DashboardView({
             stats={fwStats}
             groupsData={fwGroupsData}
             fwFilters={fwFilters}
-            fwMatchMode={fwMatchMode}
+            fwBulkMode={fwBulkMode}
             selectedGroupIds={selectedGroupIds}
             onToggleStatus={handleToggleFwStatus}
             onToggleWrongVersion={handleToggleFwWrongVersion}
             onToggleAllWrongForComp={handleToggleFwAllWrongForComp}
-            onSelectAllWrong={handleSelectAllWrong}
+            onToggleSelectWrongFw={handleToggleSelectWrongFw}
+            onToggleSelectAllFw={handleToggleSelectAllFw}
             onToggleGroup={handleToggleFwGroup}
             onClearGroups={handleClearFwGroups}
             onClearAll={handleClearAllFw}

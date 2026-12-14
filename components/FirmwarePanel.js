@@ -10,12 +10,13 @@ export default function FirmwarePanel({
   stats,
   groupsData,
   fwFilters = {},
-  fwMatchMode = 'all',
+  fwBulkMode = '',
   selectedGroupIds = [],
   onToggleStatus,
   onToggleWrongVersion,
   onToggleAllWrongForComp,
-  onSelectAllWrong,
+  onToggleSelectWrongFw,
+  onToggleSelectAllFw,
   onToggleGroup,
   onClearGroups,
   onClearAll,
@@ -236,11 +237,21 @@ export default function FirmwarePanel({
               </label>
               <button
                 type="button"
-                className={`small${fwMatchMode === 'any' && hasFilters ? ' primary' : ''}`}
-                onClick={onSelectAllWrong}
-                disabled={!hasAnyWrong}
+                className={`small${fwBulkMode === 'wrong' && hasFilters ? ' primary' : ''}`}
+                aria-pressed={fwBulkMode === 'wrong' && hasFilters}
+                onClick={onToggleSelectWrongFw}
+                disabled={!hasAnyWrong && fwBulkMode !== 'wrong'}
               >
-                Select all wrong
+                Select wrong FW
+              </button>
+              <button
+                type="button"
+                className={`small${fwBulkMode === 'all' && hasFilters ? ' primary' : ''}`}
+                aria-pressed={fwBulkMode === 'all' && hasFilters}
+                onClick={onToggleSelectAllFw}
+                disabled={!(stats?.components?.length > 0) && fwBulkMode !== 'all'}
+              >
+                Select all FW
               </button>
               <button
                 type="button"

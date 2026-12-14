@@ -15,10 +15,11 @@ import {
   OBS_ERROR_KEY,
   buildTypeSummary,
   cleanFieldValue,
+  diskBucket,
   lidarKeysFor,
   lidarTupleForBot,
   numFieldValue,
-  pctBucket,
+  ramBucket,
 } from '@/lib/summary-metrics';
 import { HTM_SPEED_COL, VTM_SPEED_COL } from '@/lib/constants';
 
@@ -259,7 +260,7 @@ function DiskRamCard({ domId, highlighted, diskRam, activeChartIds, onSelectDisk
       <div className="sum-two-hist">
         <div>
           <div className="muted" style={{ fontSize: 10.5, fontWeight: 700, marginBottom: 4 }}>
-            Disk {diskRam.diskHigh > 0 ? <span className="v2-badge b-bad" style={{ padding: '0 4px', fontSize: 10 }}>{diskRam.diskHigh} &gt;85%</span> : null}
+            Disk {diskRam.diskHigh > 0 ? <span className="v2-badge b-bad" style={{ padding: '0 4px', fontSize: 10 }}>{diskRam.diskHigh} &gt;{diskRam.diskThresh || 85}%</span> : null}
           </div>
           {diskRam.missingDisk ? (
             <MissingDataNotice keys={['sys.disk_root']} />
@@ -273,7 +274,7 @@ function DiskRamCard({ domId, highlighted, diskRam, activeChartIds, onSelectDisk
         </div>
         <div>
           <div className="muted" style={{ fontSize: 10.5, fontWeight: 700, marginBottom: 4 }}>
-            RAM {diskRam.ramHigh > 0 ? <span className="v2-badge b-bad" style={{ padding: '0 4px', fontSize: 10 }}>{diskRam.ramHigh} &gt;85%</span> : null}
+            RAM {diskRam.ramHigh > 0 ? <span className="v2-badge b-bad" style={{ padding: '0 4px', fontSize: 10 }}>{diskRam.ramHigh} &gt;{diskRam.ramThresh || 85}%</span> : null}
           </div>
           {diskRam.missingRam ? (
             <MissingDataNotice keys={['sys.mem_used_pct']} />
@@ -388,7 +389,11 @@ function TimeCard({ domId, highlighted, time, activeChartIds, onSelectStatus }) 
   const badgeTone = time.missingAll
     ? 'b-unk'
     : (time.wrong > 0 ? 'b-bad' : (time.notReported > 0 ? 'b-warn' : 'b-ok'));
-  const fmtDrift = (d) => (d === null || d === undefined ? '—' : `${d > 0 ? `+${d}` : d} s`);
+  const fmtDrift = (d) => (d === null || d === undefined ? '—' : `${d > 0 ? `+${d}` : d}s`);
+  const issueBots = [
+    ...(time.wrongBots || []).map((b) => ({ ...b, kind: 'wrong' })),
+    ...(time.notReportedBots || []).map((b) => ({ ...b, kind: 'not_reported' })),
+  ];
 
   return (
     <CardShell
@@ -456,29 +461,36 @@ function TimeCard({ domId, highlighted, time, activeChartIds, onSelectStatus }) 
             </div>
           </div>
 
-          {time.wrongBots.length === 0 ? (
+          {issueBots.length === 0 ? (
             <div style={{ fontSize: 12, color: 'var(--ok)', fontWeight: 600 }}>
               ✓ No wrong-time bots (within ±{time.toleranceSec}s{time.requireNtp ? ' & NTP yes' : ''}).
             </div>
           ) : (
-            <div style={{ maxHeight: 78, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 3 }}>
-              {time.wrongBots.map((wb) => (
-                <button
-                  key={wb.id}
-                  type="button"
-                  className={`v2-bar-row sum-bar-row clickable${activeChartIds.has('time-wrong') ? ' selected' : ''}`}
-                  style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6, padding: '2px 6px' }}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onSelectStatus('wrong');
-                  }}
-                  title={`Bot ${wb.id}: drift ${fmtDrift(wb.drift)}, NTP ${wb.ntp} — click to filter Wrong bots`}
-                >
-                  <span className="mono bold" style={{ fontSize: 11.5 }}>Bot {wb.id}</span>
-                  <span className="mono" style={{ fontSize: 11, color: 'var(--crit)' }}>{fmtDrift(wb.drift)}</span>
-                  <span className="mono muted" style={{ fontSize: 11 }}>NTP: {wb.ntp}</span>
-                </button>
-              ))}
+            <div style={{ maxHeight: 108, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 3 }}>
+              {issueBots.map((wb) => {
+                const isWrong = wb.kind === 'wrong';
+                const filterKey = isWrong ? 'time-wrong' : 'time-not_reported';
+                return (
+                  <button
+                    key={`${wb.kind}-${wb.id}`}
+                    type="button"
+                    className={`v2-bar-row sum-bar-row clickable${activeChartIds.has(filterKey) ? ' selected' : ''}`}
+                    style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: '2px 8px', padding: '3px 6px' }}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onSelectStatus(wb.kind);
+                    }}
+                    title={`Bot ${wb.id}: ${wb.botTime}, drift ${fmtDrift(wb.drift)}, NTP ${wb.ntp}`}
+                  >
+                    <span className="mono bold" style={{ fontSize: 11 }}>Bot {wb.id}</span>
+                    <span className="mono muted" style={{ fontSize: 10.5 }}>{wb.botTime}</span>
+                    <span className="mono" style={{ fontSize: 10.5, color: isWrong ? 'var(--crit)' : 'var(--warn)', fontWeight: 650 }}>
+                      {fmtDrift(wb.drift)}
+                    </span>
+                    <span className="mono muted" style={{ fontSize: 10.5 }}>NTP: {wb.ntp}</span>
+                  </button>
+                );
+              })}
             </div>
           )}
         </div>
@@ -644,7 +656,7 @@ export default function FleetSummarySection({
         key: `disk-${bk}`,
         filterText: `Disk = ${bk === NOT_REPORTED ? NOT_REPORTED : `${bk}%`}`,
         spotlightCols: ['disk_use', 'ram_use'],
-        predicate: (b) => !b.is_dead && pctBucket(parseDiskMaxPct(b.raw_row?.[DISK_ALL_KEY], b.raw_row?.[DISK_ROOT_KEY])) === bk,
+        predicate: (b) => !b.is_dead && diskBucket(parseDiskMaxPct(b.raw_row?.[DISK_ALL_KEY], b.raw_row?.[DISK_ROOT_KEY])) === bk,
       })}
       onSelectRamBucket={(bk) => emit({
         kind: 'chart',
@@ -652,7 +664,7 @@ export default function FleetSummarySection({
         key: `ram-${bk}`,
         filterText: `RAM = ${bk === NOT_REPORTED ? NOT_REPORTED : `${bk}%`}`,
         spotlightCols: ['disk_use', 'ram_use'],
-        predicate: (b) => !b.is_dead && pctBucket(numFieldValue(b.raw_row?.['sys.mem_used_pct'])) === bk,
+        predicate: (b) => !b.is_dead && ramBucket(numFieldValue(b.raw_row?.['sys.mem_used_pct'])) === bk,
       })}
     />
   );
