@@ -8,20 +8,15 @@ function pctLabel(pct) {
 export default function FirmwarePanel({
   typeFilter,
   stats,
-  groupsData,
   fwFilters = {},
   fwBulkMode = '',
-  selectedGroupIds = [],
   onToggleStatus,
   onToggleWrongVersion,
   onToggleAllWrongForComp,
   onToggleSelectWrongFw,
   onToggleSelectAllFw,
-  onToggleGroup,
-  onClearGroups,
   onClearAll,
 }) {
-  const [panelTab, setPanelTab] = useState('components');
   const [query, setQuery] = useState('');
   const [showOnlyMismatched, setShowOnlyMismatched] = useState(true);
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -57,18 +52,6 @@ export default function FirmwarePanel({
   const matchedCount = stats?.matchedCount ?? totalReachable;
   const mismatchedCount = stats?.mismatchedComponents?.length ?? 0;
   const hasAnyWrong = Boolean((stats?.components || []).some((c) => c.wrongCount > 0));
-  const allGroups = groupsData?.allGroups || [];
-  const selectedGroupSet = useMemo(() => new Set(selectedGroupIds), [selectedGroupIds]);
-  const matchedGroupBotsCount = useMemo(() => {
-    if (selectedGroupIds.length === 0) return 0;
-    const ids = new Set();
-    for (const g of allGroups) {
-      if (selectedGroupSet.has(g.id)) {
-        for (const id of g.botIds) ids.add(id);
-      }
-    }
-    return ids.size;
-  }, [allGroups, selectedGroupIds, selectedGroupSet]);
 
   return (
     <aside className="v2-card fw-panel" aria-label={`${typeFilter} Firmware`}>
@@ -91,138 +74,6 @@ export default function FirmwarePanel({
       </div>
 
       <div className={`fw-panel-collapsible${mobileOpen ? ' is-open' : ''}`}>
-        <div className="fw-panel-tabs" role="tablist" aria-label="Firmware panel view">
-          <button
-            type="button"
-            role="tab"
-            aria-selected={panelTab === 'components'}
-            className={`fw-panel-tab${panelTab === 'components' ? ' active' : ''}`}
-            onClick={() => setPanelTab('components')}
-          >
-            Components
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={panelTab === 'groups'}
-            className={`fw-panel-tab${panelTab === 'groups' ? ' active' : ''}`}
-            onClick={() => setPanelTab('groups')}
-          >
-            Groups ({allGroups.length})
-          </button>
-        </div>
-
-        {panelTab === 'groups' ? (
-          <>
-            <div className="fw-panel-controls">
-              <div className="fw-panel-meta-row">
-                <span className="fw-panel-match-text">
-                  {selectedGroupIds.length > 0 ? (
-                    <><strong>{matchedGroupBotsCount}</strong> {matchedGroupBotsCount === 1 ? 'bot' : 'bots'} match</>
-                  ) : (
-                    <>{groupsData?.groups?.length || 0} signature {groupsData?.groups?.length === 1 ? 'group' : 'groups'}</>
-                  )}
-                </span>
-                <button
-                  type="button"
-                  className="small"
-                  onClick={onClearGroups}
-                  disabled={selectedGroupIds.length === 0}
-                >
-                  Clear all
-                </button>
-              </div>
-            </div>
-
-            <div className="fw-panel-body">
-              <div className="fw-groups-list">
-                {allGroups.map((g) => {
-                  const isSelected = selectedGroupSet.has(g.id);
-                  return (
-                    <div
-                      key={g.id}
-                      role="button"
-                      tabIndex={0}
-                      className={`fw-group-card${isSelected ? ' selected' : ''}${g.isUnknown ? ' is-unknown' : ''}`}
-                      data-fw-group={g.id}
-                      onClick={() => onToggleGroup(g)}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter' || e.key === ' ') {
-                          e.preventDefault();
-                          onToggleGroup(g);
-                        }
-                      }}
-                    >
-                      <div className="fw-group-head">
-                        <span className="fw-group-title">
-                          {isSelected ? <span aria-hidden="true">✓ </span> : null}
-                          {g.id === 'group-1'
-                            ? `Most common · ${g.count} ${g.count === 1 ? 'bot' : 'bots'}`
-                            : `${g.name} · ${g.count} ${g.count === 1 ? 'bot' : 'bots'}`}
-                        </span>
-                        <div className="fw-group-badges">
-                          {g.id === 'group-1' ? <span className="v2-badge b-unk">Group 1</span> : null}
-                          {g.isBaseline ? <span className="v2-badge b-ok">Baseline match</span> : null}
-                          {g.isUnknown ? <span className="v2-badge b-unk">dead / not reported</span> : null}
-                        </div>
-                      </div>
-
-                      <div className="fw-group-bots" aria-label={`${g.name} bot IDs`}>
-                        {(g.bots || []).map((b) => (
-                          <span
-                            key={b.id}
-                            className={`mono fw-group-bot-pill${b.is_dead && b.has_cached_data ? ' is-cached' : ''}`}
-                            title={b.is_dead && b.has_cached_data ? `Bot ${b.id} (cached #${b.stale_from?.importId})` : undefined}
-                          >
-                            {b.id}
-                          </span>
-                        ))}
-                      </div>
-
-                      {g.isUnknown ? (
-                        <div className="fw-group-note muted">
-                          {[
-                            g.deadCount > 0 ? `${g.deadCount} dead` : null,
-                            g.notReportedCount > 0 ? `${g.notReportedCount} not reported` : null,
-                          ].filter(Boolean).join(' · ')}
-                        </div>
-                      ) : g.id === 'group-1' ? (
-                        <div className="fw-group-diffs">
-                          <div className="fw-group-note muted">
-                            Baaki groups isse compare hote hain · Same FW on all {g.count} {g.count === 1 ? 'bot' : 'bots'}
-                          </div>
-                          {g.nrComponents?.length > 0 ? (
-                            <div className="mono fw-group-diff-row fw-group-diff-nr" title={`not reported: ${g.nrComponents.join(', ')}`}>
-                              not reported: {g.nrComponents.join(', ')}
-                            </div>
-                          ) : null}
-                        </div>
-                      ) : (
-                        <div className="fw-group-diffs">
-                          <div className="fw-group-note muted">
-                            Differs from Group 1 in {g.diffs.length} {g.diffs.length === 1 ? 'component' : 'components'} · Same FW on all {g.count} {g.count === 1 ? 'bot' : 'bots'}
-                          </div>
-                          {g.diffs.map((d) => (
-                            <div
-                              key={d.component}
-                              className="mono fw-group-diff-row"
-                              title={`${d.component}: ${d.version} (Group 1: ${d.group1Version})`}
-                            >
-                              <span className="fw-group-diff-comp">{d.component}:</span>{' '}
-                              <span className={d.isNotReported ? 'fw-group-diff-nr' : 'fw-group-diff-ver'}>{d.version}</span>{' '}
-                              <span className={d.isGroup1NotReported ? 'fw-group-diff-nr' : 'muted'}>(Group 1: {d.group1Version})</span>
-                            </div>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-          </>
-        ) : (
-          <>
         <div className="fw-panel-controls">
           <input
             type="search"
@@ -470,8 +321,6 @@ export default function FirmwarePanel({
             </button>
           ) : null}
         </div>
-          </>
-        )}
       </div>
     </aside>
   );
