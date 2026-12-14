@@ -1,6 +1,7 @@
 'use client';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useBaselines } from '@/components/BaselineContext';
+import NewBaselineCard from '@/components/NewBaselineCard';
 import { Msg } from '@/components/ui';
 import {
   cloneTypeBaseline,
@@ -87,8 +88,10 @@ function FleetHint({ value, count, total, currentValue, unit = '', onUse, fallba
 export default function Settings() {
   const s = useApi('/api/settings?includeColumns=1');
   const latest = useApi('/api/imports/latest');
-  const { store, setBaselinesStoreLocal } = useBaselines();
+  const imports = useApi('/api/imports');
+  const { store, activeBaseline, setBaselinesStoreLocal } = useBaselines();
 
+  const [newBaselineOpen, setNewBaselineOpen] = useState(false);
   const [editId, setEditId] = useState('');
   const [editName, setEditName] = useState('');
   const [editHtm, setEditHtm] = useState(null);
@@ -595,6 +598,14 @@ export default function Settings() {
         <div className="bs-topbar-right">
           <button
             type="button"
+            className={newBaselineOpen ? 'primary' : undefined}
+            onClick={() => setNewBaselineOpen((v) => !v)}
+          >
+            + New baseline
+          </button>
+
+          <button
+            type="button"
             className="primary"
             onClick={onFillFromFleet}
             disabled={latest.loading || savingBase}
@@ -791,6 +802,30 @@ export default function Settings() {
       </header>
 
       <Msg kind={msg && msg.kind}>{msg && msg.text}</Msg>
+
+      {newBaselineOpen ? (
+        <NewBaselineCard
+          store={store}
+          activeBaseline={activeBaseline}
+          latestImportData={latest.data}
+          latestLoading={latest.loading}
+          importsList={imports.data}
+          savingBase={savingBase}
+          onClose={() => setNewBaselineOpen(false)}
+          onCreateBaseline={async (payload, createdName) => {
+            const nextStore = await runBaselineAction(
+              payload,
+              `Created baseline "${createdName}". Active baseline remains "${activeBaseline?.name || 'Active'}".`
+            );
+            if (nextStore && nextStore.items.length) {
+              setNewBaselineOpen(false);
+              if (dirtyCount === 0) {
+                setEditId(nextStore.items[nextStore.items.length - 1].id);
+              }
+            }
+          }}
+        />
+      ) : null}
 
       {/* 7. FIRST-TIME HELP */}
       {isEmptyBaseline && !helpDismissed ? (
