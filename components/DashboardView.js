@@ -830,7 +830,34 @@ export default function DashboardView({
   }, [scopedBots, chartFilters, fwComp, onlyMismatches, failCheckFilter, search]);
 
   const sortedBots = useMemo(() => {
-    if (hasFwFilters && sort.col === 'id' && sort.dir === 'asc') {
+    if ((hasFwFilters || selectedGroups.length > 0) && sort.col === 'id' && sort.dir === 'asc') {
+      if (selectedGroups.length > 0 && !hasFwFilters) {
+        const sortComps = Array.from(new Set(selectedGroups.flatMap((g) => g.diffComponents || [])));
+        if (sortComps.length > 0) {
+          const sigCounts = new Map();
+          const botSig = new Map();
+          for (const b of filteredBots) {
+            const sig = sortComps
+              .map((comp) => {
+                const res = evaluateBotFwComponent(b, comp, fwStats.expectedMap[comp]);
+                return res.status === 'notReported' ? '\uffffnot_reported' : res.actual;
+              })
+              .join('\u0001');
+            botSig.set(b.id, sig);
+            sigCounts.set(sig, (sigCounts.get(sig) || 0) + 1);
+          }
+          return [...filteredBots].sort((a, b) => {
+            const sa = botSig.get(a.id);
+            const sb = botSig.get(b.id);
+            if (sa !== sb) {
+              const cntDiff = (sigCounts.get(sb) || 0) - (sigCounts.get(sa) || 0);
+              if (cntDiff !== 0) return cntDiff;
+              return sa.localeCompare(sb);
+            }
+            return compareIds(a.id, b.id);
+          });
+        }
+      }
       const groupCounts = new Map();
       const botMeta = new Map();
       for (const b of filteredBots) {
@@ -864,7 +891,7 @@ export default function DashboardView({
       });
     }
     return [...filteredBots].sort((a, b) => compareSortVal(getCellValue(a, sort.col), getCellValue(b, sort.col), sort.col, sort.dir));
-  }, [filteredBots, sort, hasFwFilters, activeFwComps, fwStats.expectedMap]);
+  }, [filteredBots, sort, hasFwFilters, selectedGroups, activeFwComps, fwStats.expectedMap]);
 
   const alertBots = useMemo(() => {
     return filteredBots

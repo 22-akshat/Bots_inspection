@@ -156,11 +156,14 @@ export default function FirmwarePanel({
                       <div className="fw-group-head">
                         <span className="fw-group-title">
                           {isSelected ? <span aria-hidden="true">✓ </span> : null}
-                          {g.name} · {g.count} {g.count === 1 ? 'bot' : 'bots'}
+                          {g.id === 'group-1'
+                            ? `Most common · ${g.count} ${g.count === 1 ? 'bot' : 'bots'}`
+                            : `${g.name} · ${g.count} ${g.count === 1 ? 'bot' : 'bots'}`}
                         </span>
                         <div className="fw-group-badges">
-                          {g.isBaseline ? <span className="v2-badge b-ok">Baseline</span> : null}
-                          {g.isUnknown ? <span className="v2-badge b-unk">dead / n/r</span> : null}
+                          {g.id === 'group-1' ? <span className="v2-badge b-unk">Group 1</span> : null}
+                          {g.isBaseline ? <span className="v2-badge b-ok">Baseline match</span> : null}
+                          {g.isUnknown ? <span className="v2-badge b-unk">dead / not reported</span> : null}
                         </div>
                       </div>
 
@@ -186,16 +189,19 @@ export default function FirmwarePanel({
                       ) : g.id === 'group-1' ? (
                         <div className="fw-group-diffs">
                           <div className="fw-group-note muted">
-                            All {groupsData?.totalComponents || 0} components{g.isBaseline ? ' · matches baseline' : ''}
+                            Baaki groups isse compare hote hain · Same FW on all {g.count} {g.count === 1 ? 'bot' : 'bots'}
                           </div>
                           {g.nrComponents?.length > 0 ? (
-                            <div className="mono fw-group-diff-row fw-group-diff-nr" title={`n/r: ${g.nrComponents.join(', ')}`}>
-                              n/r: {g.nrComponents.join(', ')}
+                            <div className="mono fw-group-diff-row fw-group-diff-nr" title={`not reported: ${g.nrComponents.join(', ')}`}>
+                              not reported: {g.nrComponents.join(', ')}
                             </div>
                           ) : null}
                         </div>
                       ) : (
                         <div className="fw-group-diffs">
+                          <div className="fw-group-note muted">
+                            Differs from Group 1 in {g.diffs.length} {g.diffs.length === 1 ? 'component' : 'components'} · Same FW on all {g.count} {g.count === 1 ? 'bot' : 'bots'}
+                          </div>
                           {g.diffs.map((d) => (
                             <div
                               key={d.component}
@@ -204,12 +210,9 @@ export default function FirmwarePanel({
                             >
                               <span className="fw-group-diff-comp">{d.component}:</span>{' '}
                               <span className={d.isNotReported ? 'fw-group-diff-nr' : 'fw-group-diff-ver'}>{d.version}</span>{' '}
-                              <span className="muted">(Group 1: {d.group1Version})</span>
+                              <span className={d.isGroup1NotReported ? 'fw-group-diff-nr' : 'muted'}>(Group 1: {d.group1Version})</span>
                             </div>
                           ))}
-                          <div className="fw-group-note muted">
-                            {g.sameAsGroup1Count} other same as Group 1
-                          </div>
                         </div>
                       )}
                     </div>
