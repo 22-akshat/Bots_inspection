@@ -473,18 +473,6 @@ export default function DashboardView({
     });
   }
 
-  function handleFilterNeedsAttentionFromHealth() {
-    const ids = new Set((healthModel?.needsAttention || []).map((x) => x.id));
-    handleSelectTableFilter({
-      kind: 'health',
-      group: 'health-chip',
-      key: 'stat-needs-attention',
-      filterText: 'Needs attention',
-      spotlightCols: ['vda_version', 'fw_differs'],
-      predicate: (b) => !b.is_dead && ids.has(b.id),
-    });
-  }
-
   function handleFilterNotReportedFromHealth() {
     const nrIds = new Set();
     for (const chk of healthModel?.checks || []) {
@@ -959,7 +947,7 @@ export default function DashboardView({
         </div>
       </header>
 
-      {/* 2. HEALTH STRIP (hero + stat cards + check chips + needs attention / dead) */}
+      {/* 2. HEALTH STRIP (hero + stat cards + check chips + dead bots) */}
       <HealthStrip
         health={healthModel}
         activeHealthFilterKey={activeHealthFilter?.key || ''}
@@ -968,7 +956,6 @@ export default function DashboardView({
         onSelectBot={(botId) => setSelectedBotId(botId)}
         onFilterReachableInTable={handleFilterReachableFromHealth}
         onFilterDeadInTable={handleFilterDeadFromHealth}
-        onFilterNeedsAttentionInTable={handleFilterNeedsAttentionFromHealth}
         onFilterNotReportedInTable={handleFilterNotReportedFromHealth}
         onClearHealthFilter={activeHealthFilter ? () => removeChartFilter(activeHealthFilter) : null}
       />

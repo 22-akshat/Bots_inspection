@@ -1,0 +1,8 @@
+.env
+.env.*
+!.env.example
+KEY.txt
+*.xlsx
+.pgdata
+node_modules
+.next

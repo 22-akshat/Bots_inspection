@@ -18,21 +18,12 @@ export default function HealthStrip({
   onSelectBot,
   onFilterReachableInTable = null,
   onFilterDeadInTable = null,
-  onFilterNeedsAttentionInTable = null,
   onFilterNotReportedInTable = null,
   onClearHealthFilter = null,
 }) {
   if (!health) return null;
 
-  const { typeFilter, totalCount, reachableCount, deadBots, deadCount, checks, needsAttention, verdict } = health;
-
-  const verdictToneCls = verdict.status === 'ok'
-    ? 'is-ok'
-    : (verdict.status === 'fail' ? 'is-fail' : (verdict.status === 'warn' ? 'is-warn' : 'is-empty'));
-  const verdictIcon = verdict.status === 'ok' ? '✓' : (verdict.status === 'fail' ? '✕' : (verdict.status === 'warn' ? '?' : '—'));
-  const verdictLabel = verdict.status === 'ok'
-    ? 'Healthy'
-    : (verdict.status === 'fail' ? 'Attention needed' : (verdict.status === 'warn' ? 'Partial telemetry' : 'No live bots'));
+  const { typeFilter, totalCount, reachableCount, deadBots, deadCount, checks } = health;
 
   const notReportedBotsSet = new Set();
   for (const chk of checks || []) {
@@ -64,16 +55,6 @@ export default function HealthStrip({
       title: `Filter table to ${deadCount} dead ${typeFilter} bots`,
     },
     {
-      key: 'stat-needs-attention',
-      label: 'Needs attention',
-      value: needsAttention.length,
-      sub: needsAttention.length > 0 ? '✕ failing checks' : '✓ all clear',
-      tone: needsAttention.length > 0 ? 'tone-bad' : 'tone-ok',
-      active: activeHealthFilterKey === 'stat-needs-attention',
-      onClick: onFilterNeedsAttentionInTable,
-      title: `Filter table to ${needsAttention.length} bots needing attention`,
-    },
-    {
       key: 'stat-not-reported',
       label: 'Not reported',
       value: notReportedCount,
@@ -86,14 +67,13 @@ export default function HealthStrip({
   ];
 
   return (
-    <section className="hs-shell" aria-label={`${typeFilter} Health overview`}>
-      {/* 1. HERO VERDICT CARD + 4 STAT CARDS */}
+    <section className="hs-shell" aria-label={`${typeFilter} Fleet overview`}>
+      {/* 1. HERO OVERVIEW CARD + 3 STAT CARDS */}
       <div className="hs-hero-grid">
-        <div className={`hs-hero-card ${verdictToneCls}`}>
+        <div className="hs-hero-card">
           <div className="hs-hero-top">
-            <span className={`hs-hero-eyebrow${verdict.status === 'warn' ? ' is-warn-pill' : ''}`}>
-              <span aria-hidden="true">{verdictIcon}</span>
-              <span>{typeFilter} · {verdictLabel}</span>
+            <span className="hs-hero-eyebrow">
+              <span>{typeFilter} · Fleet overview</span>
             </span>
 
             {activeHealthFilterKey && onClearHealthFilter ? (
@@ -104,14 +84,9 @@ export default function HealthStrip({
           </div>
 
           <div className="hs-hero-body">
-            <h2 className="hs-hero-headline">{verdict.headline}</h2>
+            <h2 className="hs-hero-headline">{reachableCount} / {totalCount} reachable</h2>
             <div className="hs-hero-meta">
-              <span>{reachableCount} / {totalCount} reachable, {deadCount} dead</span>
-              {verdict.status === 'warn' && verdict.notReportedCheckCount > 0 ? (
-                <span className="hs-hero-warn-note">
-                  · ? {verdict.notReportedCheckCount} check{verdict.notReportedCheckCount === 1 ? '' : 's'} not reported
-                </span>
-              ) : null}
+              <span>{deadCount} dead</span>
             </div>
           </div>
         </div>
@@ -182,96 +157,47 @@ export default function HealthStrip({
         </div>
       </div>
 
-      {/* 3. NEEDS ATTENTION CARD & SEPARATE DEAD BOTS CARD */}
-      <div className="hs-lists-grid">
-        <div className="hs-attn-card" aria-label="Needs attention bots">
-          <div className="hs-attn-head">
-            <span className="hs-attn-title">Needs attention</span>
-            <span className={`v2-badge ${needsAttention.length > 0 ? 'b-bad' : 'b-ok'}`}>
-              {needsAttention.length > 0
-                ? `✕ ${needsAttention.length} bot${needsAttention.length === 1 ? '' : 's'}`
-                : '✓ 0'}
-            </span>
+      {/* 3. DEAD BOTS CARD */}
+      <div className="hs-dead-card" role="region" aria-label={`Dead ${typeFilter} bots`}>
+        <div className="hs-dead-head">
+          <div className="hs-dead-title-wrap">
+            <span className="hs-dead-title">Dead bots</span>
+            <span className="v2-badge b-unk">— {deadCount}</span>
           </div>
-
-          {needsAttention.length === 0 ? (
-            <div className="hs-attn-empty">
-              <span aria-hidden="true">✓</span>
-              <span>Nothing needs attention</span>
-            </div>
-          ) : (
-            <div className="hs-attn-list">
-              {needsAttention.map((item) => (
-                <button
-                  key={item.id}
-                  type="button"
-                  className="hs-attn-row"
-                  onClick={() => onSelectBot(item.id)}
-                  title={`Bot ${item.id} (${item.ip}) — ${item.failedChecks.length} failed check(s). Click to inspect.`}
-                >
-                  <span className="hs-attn-bot">
-                    <span className="hs-attn-dot" aria-hidden="true" />
-                    <strong className="mono">Bot {item.id}</strong>
-                    <span className="mono muted">{item.ip || 'unknown'}</span>
-                  </span>
-                  <span className="hs-attn-fails">
-                    {item.failedChecks.map((fc) => (
-                      <span
-                        key={fc.key}
-                        className="v2-badge b-bad hs-attn-fail-chip"
-                        title={fc.detail || fc.label}
-                      >
-                        <span aria-hidden="true">✕</span> {fc.label}
-                      </span>
-                    ))}
-                  </span>
-                </button>
-              ))}
-            </div>
-          )}
+          {deadCount > 0 && onFilterDeadInTable ? (
+            <button type="button" className="small" onClick={onFilterDeadInTable}>
+              Filter in table
+            </button>
+          ) : null}
         </div>
 
-        <div className="hs-dead-card" role="region" aria-label={`Dead ${typeFilter} bots`}>
-          <div className="hs-dead-head">
-            <div className="hs-dead-title-wrap">
-              <span className="hs-dead-title">Dead bots</span>
-              <span className="v2-badge b-unk">— {deadCount}</span>
-            </div>
-            {deadCount > 0 && onFilterDeadInTable ? (
-              <button type="button" className="small" onClick={onFilterDeadInTable}>
-                Filter in table
-              </button>
-            ) : null}
-          </div>
-
-          <div className="hs-dead-body">
-            {deadCount === 0 ? (
-              <div className="muted" style={{ fontSize: 12.5 }}>No dead {typeFilter} bots in this snapshot.</div>
-            ) : (
-              <>
-                <div className="muted" style={{ fontSize: 12 }}>
-                  Excluded from health verdict &amp; needs-attention count
-                </div>
-                <div className="hs-dead-grid">
-                  {deadBots.map((b) => (
-                    <button
-                      key={b.id}
-                      type="button"
-                      className="hs-dead-bot-btn"
-                      onClick={() => onSelectBot(b.id)}
-                      title={`Open bot ${b.id} details`}
-                    >
-                      <span className="mono bold">Bot {b.id}</span>
-                      <span className="mono muted" style={{ fontSize: 11 }}>{b.ip || 'unknown'}</span>
-                      <span className="v2-badge b-unk" style={{ fontSize: 10.5, padding: '1px 6px' }}>
-                        {b.has_cached_data ? `cached #${b.stale_from.importId}` : 'dead_bot'}
-                      </span>
-                    </button>
-                  ))}
-                </div>
-              </>
-            )}
-          </div>
+        <div className="hs-dead-body">
+          {deadCount === 0 ? (
+            <div className="muted" style={{ fontSize: 12.5 }}>No dead {typeFilter} bots in this snapshot.</div>
+          ) : (
+            <>
+              <div className="muted" style={{ fontSize: 12 }}>
+                Excluded from reachable telemetry checks
+              </div>
+              <div className="hs-dead-grid">
+                {deadBots.map((b) => (
+                  <button
+                    key={b.id}
+                    type="button"
+                    className="hs-dead-bot-btn"
+                    onClick={() => onSelectBot(b.id)}
+                    title={`Open bot ${b.id} details`}
+                  >
+                    <span className="mono bold">Bot {b.id}</span>
+                    <span className="mono muted" style={{ fontSize: 11 }}>{b.ip || 'unknown'}</span>
+                    <span className="v2-badge b-unk" style={{ fontSize: 10.5, padding: '1px 6px' }}>
+                      {b.has_cached_data ? `cached #${b.stale_from.importId}` : 'dead_bot'}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            </>
+          )}
         </div>
       </div>
     </section>
