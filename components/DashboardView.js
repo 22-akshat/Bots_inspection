@@ -10,6 +10,7 @@ import InlineColumnsPanel from './InlineColumnsPanel';
 import { distributions } from '@/lib/analysis';
 import { FW_VERSIONS_PREFIX } from '@/lib/constants';
 import { DEFAULT_LOCAL_THRESHOLDS } from '@/lib/column-meta';
+import { normalizeExtraColumns } from '@/lib/extra-columns';
 import {
   botMatchesFwFilters,
   buildAllFwFilters,
@@ -43,6 +44,7 @@ import { downloadBlob } from '@/lib/download';
 import { fmtDate } from '@/lib/useApi';
 
 const LS_COLS_PREFIX = 'visibleColumns_v2.';
+const LS_HIDDEN_EXTRAS_PREFIX = 'bfc_hidden_table_extras_v2.';
 const LEGACY_COLS_KEYS = ['bfc_next_visible_cols_v2', 'visibleColumns.HTM', 'visibleColumns.VTM'];
 const LS_DISK_KEY = 'bfc_disk_thresh_v2';
 const LS_RAM_KEY = 'bfc_ram_thresh_v2';
@@ -157,6 +159,10 @@ export default function DashboardView({
     HTM: DEFAULT_VISIBLE_COLUMNS,
     VTM: DEFAULT_VISIBLE_COLUMNS,
   });
+  const [hiddenTableExtrasByType, setHiddenTableExtrasByType] = useState({
+    HTM: [],
+    VTM: [],
+  });
   const [selectedBotId, setSelectedBotId] = useState(null);
   const [columnsOpen, setColumnsOpen] = useState(false);
   const [showDeadBots, setShowDeadBots] = useState(true);
@@ -186,14 +192,20 @@ export default function DashboardView({
         localStorage.removeItem(oldKey);
       }
       const nextColsByType = { HTM: DEFAULT_VISIBLE_COLUMNS, VTM: DEFAULT_VISIBLE_COLUMNS };
+      const nextHiddenExtras = { HTM: [], VTM: [] };
       for (const typ of ['HTM', 'VTM']) {
         const saved = JSON.parse(localStorage.getItem(`${LS_COLS_PREFIX}${typ}`) || 'null');
         if (Array.isArray(saved) && saved.length) {
           const cleaned = saved.filter((c) => c !== 'bot_status');
           if (cleaned.length) nextColsByType[typ] = ensurePinnedCols(cleaned);
         }
+        const savedHidden = JSON.parse(localStorage.getItem(`${LS_HIDDEN_EXTRAS_PREFIX}${typ}`) || 'null');
+        if (Array.isArray(savedHidden)) {
+          nextHiddenExtras[typ] = savedHidden.filter((x) => typeof x === 'string');
+        }
       }
       setVisibleColsByType(nextColsByType);
+      setHiddenTableExtrasByType(nextHiddenExtras);
 
       const parseThreshObj = (raw) => {
         const out = {};
@@ -271,10 +283,25 @@ export default function DashboardView({
     [records, selectedBaseline, importInfo?.createdAt, thresholdOverridesByType]
   );
 
-  const catalogForType = useMemo(
-    () => fleet.getColumnsForType(typeFilter),
-    [fleet, typeFilter]
+  const normalizedExtraCols = useMemo(
+    () => normalizeExtraColumns(extraColumns),
+    [extraColumns]
   );
+
+  const extraColsByKey = useMemo(() => {
+    const map = new Map();
+    for (const item of normalizedExtraCols) map.set(item.key, item);
+    return map;
+  }, [normalizedExtraCols]);
+
+  const catalogForType = useMemo(() => {
+    const list = fleet.getColumnsForType(typeFilter);
+    if (!extraColsByKey.size) return list;
+    return list.map((c) => {
+      const ex = extraColsByKey.get(c.name);
+      return ex && ex.label ? { ...c, label: ex.label } : c;
+    });
+  }, [fleet, typeFilter, extraColsByKey]);
 
   const catalogForTypeMap = useMemo(() => {
     const map = new Map();
@@ -282,11 +309,34 @@ export default function DashboardView({
     return map;
   }, [catalogForType]);
 
+  const defaultColSet = useMemo(() => new Set(DEFAULT_VISIBLE_COLUMNS), []);
+
+  const tableExtraCols = useMemo(
+    () => normalizedExtraCols
+      .filter((e) => e.show.includes('table') && !defaultColSet.has(e.key) && catalogForTypeMap.has(e.key))
+      .map((e) => e.key),
+    [normalizedExtraCols, defaultColSet, catalogForTypeMap]
+  );
+
   const baseVisibleCols = useMemo(() => {
     const raw = visibleColsByType[typeFilter] || DEFAULT_VISIBLE_COLUMNS;
-    const filtered = raw.filter((col) => col === 'id' || col === 'type' || catalogForTypeMap.has(col));
+    const filtered = raw.filter((col) => {
+      if (col === 'id' || col === 'type') return true;
+      if (!catalogForTypeMap.has(col)) return false;
+      const ex = extraColsByKey.get(col);
+      if (ex && !defaultColSet.has(col) && !ex.show.includes('table')) return false;
+      return true;
+    });
+    const hiddenSet = new Set(hiddenTableExtrasByType[typeFilter] || []);
+    const seen = new Set(filtered);
+    for (const col of tableExtraCols) {
+      if (!seen.has(col) && !hiddenSet.has(col)) {
+        seen.add(col);
+        filtered.push(col);
+      }
+    }
     return ensurePinnedCols(filtered);
-  }, [visibleColsByType, typeFilter, catalogForTypeMap]);
+  }, [visibleColsByType, typeFilter, catalogForTypeMap, extraColsByKey, defaultColSet, hiddenTableExtrasByType, tableExtraCols]);
 
   const typeAllBots = useMemo(
     () => fleet.bots.filter((b) => typeFilter === 'all' || b.type === typeFilter),
@@ -339,10 +389,17 @@ export default function DashboardView({
     return ['id', 'type', ...spotlightCols, ...rest];
   }, [baseVisibleCols, spotlightCols, spotlightSet]);
 
-  const defaultColsForType = useMemo(
-    () => ensurePinnedCols(DEFAULT_VISIBLE_COLUMNS.filter((col) => col === 'id' || col === 'type' || catalogForTypeMap.has(col))),
-    [catalogForTypeMap]
-  );
+  const defaultColsForType = useMemo(() => {
+    const base = DEFAULT_VISIBLE_COLUMNS.filter((col) => col === 'id' || col === 'type' || catalogForTypeMap.has(col));
+    const seen = new Set(base);
+    for (const col of tableExtraCols) {
+      if (!seen.has(col)) {
+        seen.add(col);
+        base.push(col);
+      }
+    }
+    return ensurePinnedCols(base);
+  }, [catalogForTypeMap, tableExtraCols]);
 
   const typeCounts = useMemo(() => {
     let htm = 0;
@@ -382,8 +439,8 @@ export default function DashboardView({
   );
 
   const typeSummary = useMemo(
-    () => buildTypeSummary(typeFilter, fleet.bots, dist?.vda?.[typeFilter] || [], fleet.baselines?.expected_by_type),
-    [typeFilter, fleet.bots, dist, fleet.baselines?.expected_by_type]
+    () => buildTypeSummary(typeFilter, fleet.bots, dist?.vda?.[typeFilter] || [], fleet.baselines?.expected_by_type, extraColumns),
+    [typeFilter, fleet.bots, dist, fleet.baselines?.expected_by_type, extraColumns]
   );
 
   const healthModel = useMemo(
@@ -858,11 +915,17 @@ export default function DashboardView({
   function handleSaveCols(cols) {
     const cleaned = cols.filter((c) => c === 'id' || c === 'type' || catalogForTypeMap.has(c));
     const next = ensurePinnedCols(cleaned);
+    const nextSet = new Set(next);
+    const nextHidden = tableExtraCols.filter((c) => !nextSet.has(c));
+    setHiddenTableExtrasByType((prev) => ({ ...prev, [typeFilter]: nextHidden }));
+    try { localStorage.setItem(`${LS_HIDDEN_EXTRAS_PREFIX}${typeFilter}`, JSON.stringify(nextHidden)); } catch {}
     setVisibleColsByType((prev) => ({ ...prev, [typeFilter]: next }));
     try { localStorage.setItem(`${LS_COLS_PREFIX}${typeFilter}`, JSON.stringify(next)); } catch {}
   }
 
   function handleResetCols() {
+    setHiddenTableExtrasByType((prev) => ({ ...prev, [typeFilter]: [] }));
+    try { localStorage.setItem(`${LS_HIDDEN_EXTRAS_PREFIX}${typeFilter}`, JSON.stringify([])); } catch {}
     handleSaveCols([...defaultColsForType]);
     clearAllFilters();
   }
@@ -1268,6 +1331,7 @@ export default function DashboardView({
             fleetBots={fleet.bots}
             vdaDistRows={dist?.vda?.[typeFilter] || []}
             expectedByType={fleet.baselines?.expected_by_type}
+            extraColumns={extraColumns}
             summary={typeSummary}
             activeVda={vdaFilter}
             activeChartIds={activeChartIds}
@@ -1897,6 +1961,7 @@ export default function DashboardView({
         collectionTzOffsetMs={fleet.collection_tz_offset_ms}
         importsCount={imports ? imports.length : 0}
         localThresholds={effectiveThresholds}
+        extraColumns={extraColumns}
         onClose={() => setSelectedBotId(null)}
       />
     </div>

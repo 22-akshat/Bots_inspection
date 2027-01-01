@@ -11,7 +11,8 @@ import {
   proposeBaselineFromFleet,
 } from '@/lib/baselines';
 import { buildFwBaselineContext, isColumnApplicableToType } from '@/lib/column-meta';
-import { FW_VERSIONS_PREFIX, HTM_SPEED_COL, VTM_SPEED_COL, wantedSet } from '@/lib/constants';
+import { FW_VERSIONS_PREFIX, HTM_SPEED_COL, VTM_SPEED_COL, shortLabel, wantedSet } from '@/lib/constants';
+import { DEFAULT_EXTRA_SHOW, normalizeExtraColumns } from '@/lib/extra-columns';
 import { downloadBlob } from '@/lib/download';
 import { readColumnNames } from '@/lib/parse';
 import { fmtDate, sendJson, useApi } from '@/lib/useApi';
@@ -133,7 +134,9 @@ export default function Settings() {
   const [verB, setVerB] = useState('');
   const fileRef = useRef(null);
   const importJsonRef = useRef(null);
-  const [extra, setExtra] = useState('');
+  const [extraItems, setExtraItems] = useState([]);
+  const [manualExtraInput, setManualExtraInput] = useState('');
+  const [extraSaveNote, setExtraSaveNote] = useState(null);
   const [excelCols, setExcelCols] = useState([]);
   const [colSearch, setColSearch] = useState('');
   const [colFilter, setColFilter] = useState('ALL');
@@ -199,7 +202,7 @@ export default function Settings() {
 
   useEffect(() => {
     if (!s.data) return;
-    setExtra((s.data.extraColumns || []).join('\n'));
+    setExtraItems(normalizeExtraColumns(s.data.extraColumns || []));
     if (Array.isArray(s.data.excelColumns)) setExcelCols(s.data.excelColumns);
   }, [s.data]);
 
@@ -338,11 +341,40 @@ export default function Settings() {
     return diffBaselineSnapshots(a, b);
   }, [currentBaseline, verA, verB]);
 
-  const selectedList = useMemo(() => extra.split('\n').map((x) => x.trim()).filter(Boolean), [extra]);
+  const selectedList = useMemo(() => extraItems.map((x) => x.key), [extraItems]);
   const selectedSet = useMemo(() => new Set(selectedList), [selectedList]);
+  const addExtraKeys = (keys) => {
+    const cleanKeys = keys.map((k) => String(k || '').trim()).filter(Boolean);
+    if (!cleanKeys.length) return;
+    setExtraItems((prev) => {
+      const have = new Set(prev.map((x) => x.key));
+      const additions = [];
+      for (const key of cleanKeys) {
+        if (!have.has(key)) {
+          have.add(key);
+          additions.push({ key, label: '', show: [...DEFAULT_EXTRA_SHOW], expected: '' });
+        }
+      }
+      return additions.length ? [...prev, ...additions] : prev;
+    });
+  };
+  const removeExtraItem = (key) => {
+    setExtraItems((prev) => prev.filter((x) => x.key !== key));
+  };
+  const updateExtraItem = (key, patch) => {
+    setExtraItems((prev) => prev.map((x) => (x.key === key ? { ...x, ...patch } : x)));
+  };
+  const toggleExtraShow = (key, mode) => {
+    setExtraItems((prev) => prev.map((x) => {
+      if (x.key !== key) return x;
+      const has = x.show.includes(mode);
+      const nextShow = has ? x.show.filter((m) => m !== mode) : [...x.show, mode];
+      return { ...x, show: nextShow };
+    }));
+  };
   const toggleCol = (name) => {
-    const next = selectedSet.has(name) ? selectedList.filter((x) => x !== name) : [...selectedList, name];
-    setExtra(next.join('\n'));
+    if (selectedSet.has(name)) removeExtraItem(name);
+    else addExtraKeys([name]);
   };
   const builtinCount = useMemo(() => excelCols.filter((c) => isBuiltin(c)).length, [excelCols]);
   const filteredCols = useMemo(() => {
@@ -433,13 +465,38 @@ export default function Settings() {
 
   async function saveExtraColumns(body, ok) {
     setMsg(null);
+    setExtraSaveNote(null);
     try {
-      await sendJson('/api/settings', 'PUT', body);
+      const saved = await sendJson('/api/settings', 'PUT', body);
+      if (saved && Array.isArray(saved.extraColumns)) {
+        setExtraItems(normalizeExtraColumns(saved.extraColumns));
+      }
       s.reload();
       setMsg({ kind: 'ok', text: ok });
+      setExtraSaveNote({ kind: 'ok', text: ok });
     } catch (e) {
       setMsg({ kind: 'err', text: e.message });
+      setExtraSaveNote({ kind: 'err', text: e.message });
     }
+  }
+
+  function handleSaveExtraColumns() {
+    const pendingKeys = manualExtraInput.split('\n').map((x) => x.trim()).filter(Boolean);
+    let nextItems = extraItems;
+    if (pendingKeys.length) {
+      const have = new Set(extraItems.map((x) => x.key));
+      const additions = [];
+      for (const key of pendingKeys) {
+        if (!have.has(key)) {
+          have.add(key);
+          additions.push({ key, label: '', show: [...DEFAULT_EXTRA_SHOW], expected: '' });
+        }
+      }
+      nextItems = [...extraItems, ...additions];
+      setExtraItems(nextItems);
+      setManualExtraInput('');
+    }
+    saveExtraColumns({ extraColumns: normalizeExtraColumns(nextItems) }, 'Extra columns saved.');
   }
 
   async function onScanExcel(file) {
@@ -1710,30 +1767,138 @@ export default function Settings() {
               )}
             </div>
 
-            <textarea
-              value={extra}
-              onChange={(e) => setExtra(e.target.value)}
-              spellCheck={false}
-              aria-label="Extra column names"
-              style={{ minHeight: 110 }}
-              placeholder="One full column name per line…"
-            />
+            <div className="bs-extra-configured">
+              {extraItems.length === 0 ? (
+                <div className="muted" style={{ fontSize: 12 }}>
+                  No extra columns selected yet. Add from the Excel column list above, Quick add, or paste column names below.
+                </div>
+              ) : (
+                <div className="bs-extra-list">
+                  {extraItems.map((item) => {
+                    const summaryOn = item.show.includes('summary');
+                    return (
+                      <div key={item.key} className="bs-extra-item">
+                        <div className="bs-extra-item-head">
+                          <span className="mono bs-extra-item-key">{item.key}</span>
+                          <button
+                            type="button"
+                            className="small"
+                            onClick={() => removeExtraItem(item.key)}
+                            aria-label={`Remove ${item.key}`}
+                          >
+                            Remove
+                          </button>
+                        </div>
+                        <div className="bs-extra-item-controls">
+                          <label className="bs-extra-field">
+                            <span className="bs-extra-field-label">Custom label (optional)</span>
+                            <input
+                              type="text"
+                              value={item.label}
+                              placeholder={shortLabel(item.key)}
+                              onChange={(e) => updateExtraItem(item.key, { label: e.target.value })}
+                              aria-label={`Custom label for ${item.key}`}
+                            />
+                          </label>
+                          <div className="bs-extra-field" role="group" aria-label={`Show as for ${item.key}`}>
+                            <span className="bs-extra-field-label">Show as</span>
+                            <div className="bs-extra-show-checks">
+                              <label className="v2-chk">
+                                <input
+                                  type="checkbox"
+                                  checked={item.show.includes('table')}
+                                  onChange={() => toggleExtraShow(item.key, 'table')}
+                                />
+                                <span>Table column</span>
+                              </label>
+                              <label className="v2-chk">
+                                <input
+                                  type="checkbox"
+                                  checked={summaryOn}
+                                  onChange={() => toggleExtraShow(item.key, 'summary')}
+                                />
+                                <span>Summary card</span>
+                              </label>
+                              <label className="v2-chk">
+                                <input
+                                  type="checkbox"
+                                  checked={item.show.includes('drawer')}
+                                  onChange={() => toggleExtraShow(item.key, 'drawer')}
+                                />
+                                <span>Bot drawer</span>
+                              </label>
+                            </div>
+                          </div>
+                          {summaryOn ? (
+                            <label className="bs-extra-field">
+                              <span className="bs-extra-field-label">Expected value (optional)</span>
+                              <input
+                                type="text"
+                                value={item.expected}
+                                placeholder="e.g. 1.5 or yes"
+                                onChange={(e) => updateExtraItem(item.key, { expected: e.target.value })}
+                                aria-label={`Expected value for ${item.key}`}
+                              />
+                            </label>
+                          ) : null}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            <div className="bs-extra-manual">
+              <textarea
+                value={manualExtraInput}
+                onChange={(e) => setManualExtraInput(e.target.value)}
+                spellCheck={false}
+                aria-label="Add extra column names"
+                style={{ minHeight: 62 }}
+                placeholder="Paste or type column name(s), one per line…"
+              />
+              <div>
+                <button
+                  type="button"
+                  className="small"
+                  disabled={!manualExtraInput.trim()}
+                  onClick={() => {
+                    addExtraKeys(manualExtraInput.split('\n'));
+                    setManualExtraInput('');
+                  }}
+                >
+                  + Add column(s)
+                </button>
+              </div>
+            </div>
             <div className="row" style={{ marginTop: 2 }}>
               <span className="muted">Quick add:</span>
               {SUGGEST.map((k) => (
-                <button key={k} type="button" className="small" onClick={() => !selectedSet.has(k) && setExtra((v) => (v ? v + '\n' : '') + k)}>
+                <button
+                  key={k}
+                  type="button"
+                  className="small"
+                  disabled={selectedSet.has(k)}
+                  onClick={() => addExtraKeys([k])}
+                >
                   + {k.split('.').pop()}
                 </button>
               ))}
             </div>
-            <div>
+            <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 10 }}>
               <button
                 type="button"
                 className="small primary"
-                onClick={() => saveExtraColumns({ extraColumns: extra.split('\n').map((x) => x.trim()).filter(Boolean) }, 'Extra columns saved.')}
+                onClick={handleSaveExtraColumns}
               >
                 Save extra columns
               </button>
+              {extraSaveNote ? (
+                <span style={{ fontSize: 12, color: extraSaveNote.kind === 'err' ? 'var(--crit)' : 'var(--ok)', fontWeight: 600 }}>
+                  {extraSaveNote.text}
+                </span>
+              ) : null}
             </div>
           </div>
         </div>

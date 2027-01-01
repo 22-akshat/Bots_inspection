@@ -9,6 +9,7 @@ import {
   DISK_ROOT_KEY,
   healthCardDomId,
   parseDiskMaxPct,
+  sameDiscreteValue,
 } from '@/lib/health-rules';
 import {
   NOT_REPORTED,
@@ -576,11 +577,83 @@ function CameraRecheckCard({ domId, highlighted, camRecheck, activeChartIds, onS
   );
 }
 
+function ExtraColumnCard({ card, activeChartIds, onSelectValue, onSelectMatchKind }) {
+  const { key, label, expected, hasExpected, matchCount, mismatchCount, notReportedCount, uniqueCount, summary } = card;
+  const keyPrefix = `extra-${key}`;
+  let badgeText;
+  let badgeTone;
+  if (summary.missingAll) {
+    badgeText = '— No data';
+    badgeTone = 'b-unk';
+  } else if (hasExpected) {
+    badgeText = mismatchCount > 0
+      ? `✕ ${mismatchCount} mismatch`
+      : (notReportedCount > 0 ? `? ${notReportedCount} not rep` : `✓ ${matchCount} match`);
+    badgeTone = mismatchCount > 0 ? 'b-bad' : (notReportedCount > 0 ? 'b-warn' : 'b-ok');
+  } else {
+    badgeText = `${uniqueCount} ${uniqueCount === 1 ? 'value' : 'values'}`;
+    badgeTone = 'b-neu';
+  }
+  const subtitle = hasExpected ? `Expected: ${expected} · ${key}` : key;
+
+  return (
+    <CardShell title={label} subtitle={subtitle} badgeText={badgeText} badgeTone={badgeTone}>
+      {summary.missingAll ? (
+        <MissingDataNotice keys={[key]} />
+      ) : (
+        <>
+          {hasExpected ? (
+            <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                className={`sum-mini-pill tone-ok${activeChartIds.has(`${keyPrefix}-__match__`) ? ' selected' : ''}`}
+                onClick={() => onSelectMatchKind('match')}
+                title={`Filter bots matching ${expected}`}
+              >
+                <span>Match</span>
+                <strong>{matchCount}</strong>
+              </button>
+              <button
+                type="button"
+                className={`sum-mini-pill ${mismatchCount ? 'tone-crit' : 'tone-ok'}${activeChartIds.has(`${keyPrefix}-__mismatch__`) ? ' selected' : ''}`}
+                onClick={() => onSelectMatchKind('mismatch')}
+                title={`Filter bots not matching ${expected}`}
+              >
+                <span>Mismatch</span>
+                <strong>{mismatchCount}</strong>
+              </button>
+              {notReportedCount > 0 ? (
+                <button
+                  type="button"
+                  className={`sum-mini-pill tone-warn${activeChartIds.has(`${keyPrefix}-${NOT_REPORTED}`) ? ' selected' : ''}`}
+                  onClick={() => onSelectValue(NOT_REPORTED)}
+                  title="Filter bots with no reported value"
+                >
+                  <span>Not rep</span>
+                  <strong>{notReportedCount}</strong>
+                </button>
+              ) : null}
+            </div>
+          ) : null}
+          <div style={{ maxHeight: 120, overflowY: 'auto' }}>
+            <BarRows
+              items={summary.items}
+              isItemSelected={(it) => activeChartIds.has(`${keyPrefix}-${it.value}`)}
+              onClickItem={(it) => onSelectValue(it.value)}
+            />
+          </div>
+        </>
+      )}
+    </CardShell>
+  );
+}
+
 export default function FleetSummarySection({
   typeFilter,
   fleetBots,
   vdaDistRows,
   expectedByType,
+  extraColumns = [],
   summary = null,
   activeVda,
   activeChartIds = new Set(),
@@ -590,8 +663,8 @@ export default function FleetSummarySection({
   onSelectTableFilter,
 }) {
   const computed = useMemo(
-    () => summary || buildTypeSummary(typeFilter, fleetBots, vdaDistRows, expectedByType),
-    [summary, typeFilter, fleetBots, vdaDistRows, expectedByType]
+    () => summary || buildTypeSummary(typeFilter, fleetBots, vdaDistRows, expectedByType, extraColumns),
+    [summary, typeFilter, fleetBots, vdaDistRows, expectedByType, extraColumns]
   );
   const s = computed;
 
@@ -731,6 +804,38 @@ export default function FleetSummarySection({
     />
   );
 
+  const extraCardNodes = (s.extraCards || []).map((card) => (
+    <ExtraColumnCard
+      key={`extra-${card.key}`}
+      card={card}
+      activeChartIds={activeChartIds}
+      onSelectValue={(val) => emit({
+        kind: 'chart',
+        group: `extra-${card.key}`,
+        key: `extra-${card.key}-${val}`,
+        filterText: `${card.label} = ${val}`,
+        spotlightCols: [card.key],
+        predicate: (b) => !b.is_dead && (cleanFieldValue(b.raw_row?.[card.key]) ?? NOT_REPORTED) === val,
+      })}
+      onSelectMatchKind={(kind) => emit({
+        kind: 'chart',
+        group: `extra-${card.key}`,
+        key: `extra-${card.key}-__${kind}__`,
+        filterText: kind === 'match'
+          ? `${card.label} = ${card.expected} (match)`
+          : `${card.label} ≠ ${card.expected} (mismatch)`,
+        spotlightCols: [card.key],
+        predicate: (b) => {
+          if (b.is_dead) return false;
+          const v = cleanFieldValue(b.raw_row?.[card.key]);
+          if (v === null) return false;
+          const isMatch = sameDiscreteValue(v, card.expected);
+          return kind === 'match' ? isMatch : !isMatch;
+        },
+      })}
+    />
+  ));
+
   return (
     <section className="sec" aria-label={`${typeFilter} Fleet Summary`}>
       <div className="sum-section-head">
@@ -821,6 +926,7 @@ export default function FleetSummarySection({
             })}
           />
           {timeCard}
+          {extraCardNodes}
         </div>
       ) : (
         <div className="sum-cards-grid">
@@ -870,6 +976,7 @@ export default function FleetSummarySection({
             })}
           />
           {lidarCard}
+          {extraCardNodes}
         </div>
       )}
     </section>

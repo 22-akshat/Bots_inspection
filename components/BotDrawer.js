@@ -780,6 +780,7 @@ export function BotDetailDrawer({
   collectionTzOffsetMs = 0,
   importsCount = 0,
   localThresholds = null,
+  extraColumns = [],
   onClose,
 }) {
   const drawerRef = useRef(null);
@@ -861,8 +862,8 @@ export function BotDetailDrawer({
   );
 
   const configMetrics = useMemo(
-    () => (bot && !bot.no_live_data ? buildConfigDistributions(bot, reachableSameType, fwBaselineCtx, baselines?.expected_by_type) : []),
-    [bot, reachableSameType, fwBaselineCtx, baselines?.expected_by_type]
+    () => (bot && !bot.no_live_data ? buildConfigDistributions(bot, reachableSameType, fwBaselineCtx, baselines?.expected_by_type, extraColumns) : []),
+    [bot, reachableSameType, fwBaselineCtx, baselines?.expected_by_type, extraColumns]
   );
 
   const lidarSensors = useMemo(
