@@ -29,6 +29,21 @@ const PAGE_SIZE = 100;
 const LS_HELP_DISMISSED = 'bfc_settings_help_dismissed_v1';
 const IPV4_RE = /^(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)$/;
 
+function areExtraItemsEqual(a, b) {
+  if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    const x = a[i];
+    const y = b[i];
+    if (x.key !== y.key) return false;
+    if (String(x.label ?? '') !== String(y.label ?? '')) return false;
+    if (String(x.expected ?? '') !== String(y.expected ?? '')) return false;
+    const sx = Array.isArray(x.show) ? [...x.show].sort().join(',') : '';
+    const sy = Array.isArray(y.show) ? [...y.show].sort().join(',') : '';
+    if (sx !== sy) return false;
+  }
+  return true;
+}
+
 function validateNumberStr(str, { min = 0, max = Infinity, allowEmpty = true } = {}) {
   const s = String(str ?? '').trim();
   if (!s) return allowEmpty ? '' : 'Enter a number';
@@ -135,8 +150,14 @@ export default function Settings() {
   const fileRef = useRef(null);
   const importJsonRef = useRef(null);
   const [extraItems, setExtraItems] = useState([]);
+  const [savedExtraItems, setSavedExtraItems] = useState([]);
+  const [extraLoaded, setExtraLoaded] = useState(false);
+  const [savingExtra, setSavingExtra] = useState(false);
   const [manualExtraInput, setManualExtraInput] = useState('');
   const [extraSaveNote, setExtraSaveNote] = useState(null);
+  const [toast, setToast] = useState(null);
+  const extraDirtyRef = useRef(false);
+  const extraLoadedRef = useRef(false);
   const [excelCols, setExcelCols] = useState([]);
   const [colSearch, setColSearch] = useState('');
   const [colFilter, setColFilter] = useState('ALL');
@@ -202,9 +223,21 @@ export default function Settings() {
 
   useEffect(() => {
     if (!s.data) return;
-    setExtraItems(normalizeExtraColumns(s.data.extraColumns || []));
+    const norm = normalizeExtraColumns(s.data.extraColumns || []);
+    setSavedExtraItems(norm);
+    if (!extraLoadedRef.current || !extraDirtyRef.current) {
+      setExtraItems(norm.map((x) => ({ ...x, show: [...x.show] })));
+    }
+    extraLoadedRef.current = true;
+    setExtraLoaded(true);
     if (Array.isArray(s.data.excelColumns)) setExcelCols(s.data.excelColumns);
   }, [s.data]);
+
+  useEffect(() => {
+    if (!toast) return undefined;
+    const id = setTimeout(() => setToast(null), 3200);
+    return () => clearTimeout(id);
+  }, [toast]);
 
   // Close actions menu on outside click or Escape
   useEffect(() => {
@@ -250,10 +283,13 @@ export default function Settings() {
   }, [currentBaseline, editHtm, editVtm, editName]);
 
   const dirtyCount = dirtyChanges.length;
+  const extraDirty = extraLoaded && (!areExtraItemsEqual(extraItems, savedExtraItems) || manualExtraInput.trim() !== '');
+  extraDirtyRef.current = extraDirty;
+  const hasUnsavedChanges = dirtyCount > 0 || extraDirty;
 
   // Warn before closing tab or navigating away with unsaved changes
   useEffect(() => {
-    if (dirtyCount === 0) return undefined;
+    if (!hasUnsavedChanges) return undefined;
     const onBeforeUnload = (e) => {
       e.preventDefault();
       e.returnValue = '';
@@ -263,7 +299,12 @@ export default function Settings() {
       if (!anchor) return;
       const href = anchor.getAttribute('href');
       if (!href || href.startsWith('#') || anchor.target === '_blank') return;
-      if (!window.confirm('You have unsaved baseline changes. Leave without saving?')) {
+      const confirmText = dirtyCount > 0 && extraDirty
+        ? 'You have unsaved baseline and extra column changes. Leave without saving?'
+        : (extraDirty
+          ? 'You have unsaved extra column changes. Leave without saving?'
+          : 'You have unsaved baseline changes. Leave without saving?');
+      if (!window.confirm(confirmText)) {
         e.preventDefault();
         e.stopPropagation();
       }
@@ -274,7 +315,7 @@ export default function Settings() {
       window.removeEventListener('beforeunload', onBeforeUnload);
       document.removeEventListener('click', onLinkClick, true);
     };
-  }, [dirtyCount]);
+  }, [hasUnsavedChanges, dirtyCount, extraDirty]);
 
   const setActiveCfg = (updater) => {
     if (editTab === 'HTM') setEditHtm((prev) => updater(prev));
@@ -466,17 +507,25 @@ export default function Settings() {
   async function saveExtraColumns(body, ok) {
     setMsg(null);
     setExtraSaveNote(null);
+    setSavingExtra(true);
     try {
       const saved = await sendJson('/api/settings', 'PUT', body);
-      if (saved && Array.isArray(saved.extraColumns)) {
-        setExtraItems(normalizeExtraColumns(saved.extraColumns));
-      }
+      const norm = normalizeExtraColumns(
+        saved && Array.isArray(saved.extraColumns) ? saved.extraColumns : (body?.extraColumns || [])
+      );
+      setSavedExtraItems(norm);
+      setExtraItems(norm.map((x) => ({ ...x, show: [...x.show] })));
+      extraDirtyRef.current = false;
       s.reload();
       setMsg({ kind: 'ok', text: ok });
       setExtraSaveNote({ kind: 'ok', text: ok });
+      setToast({ kind: 'ok', text: 'Saved' });
     } catch (e) {
       setMsg({ kind: 'err', text: e.message });
       setExtraSaveNote({ kind: 'err', text: e.message });
+      setToast({ kind: 'err', text: e.message });
+    } finally {
+      setSavingExtra(false);
     }
   }
 
@@ -497,6 +546,12 @@ export default function Settings() {
       setManualExtraInput('');
     }
     saveExtraColumns({ extraColumns: normalizeExtraColumns(nextItems) }, 'Extra columns saved.');
+  }
+
+  function handleDiscardExtraColumns() {
+    setExtraItems(savedExtraItems.map((x) => ({ ...x, show: [...x.show] })));
+    setManualExtraInput('');
+    setExtraSaveNote(null);
   }
 
   async function onScanExcel(file) {
@@ -1890,9 +1945,10 @@ export default function Settings() {
               <button
                 type="button"
                 className="small primary"
+                disabled={savingExtra}
                 onClick={handleSaveExtraColumns}
               >
-                Save extra columns
+                {savingExtra ? 'Saving…' : 'Save extra columns'}
               </button>
               {extraSaveNote ? (
                 <span style={{ fontSize: 12, color: extraSaveNote.kind === 'err' ? 'var(--crit)' : 'var(--ok)', fontWeight: 600 }}>
@@ -1948,6 +2004,44 @@ export default function Settings() {
           </button>
         </div>
       </div>
+
+      {extraDirty ? (
+        <div className="bs-savebar bs-extra-savebar is-dirty" role="region" aria-label="Unsaved extra column changes">
+          <div className="bs-savebar-status">
+            <span className="bs-dot bs-dot-amber" aria-hidden="true" />
+            <strong>Unsaved changes</strong>
+            <span className="muted" style={{ fontSize: 12 }}>Extra Excel columns</span>
+          </div>
+          <div className="bs-savebar-actions">
+            <button
+              type="button"
+              disabled={savingExtra}
+              onClick={handleDiscardExtraColumns}
+            >
+              Discard
+            </button>
+            <button
+              type="button"
+              className="primary"
+              disabled={savingExtra}
+              onClick={handleSaveExtraColumns}
+            >
+              {savingExtra ? 'Saving…' : 'Save'}
+            </button>
+          </div>
+        </div>
+      ) : null}
+
+      {toast ? (
+        <div
+          className={`bs-toast ${toast.kind === 'err' ? 'is-err' : 'is-ok'}`}
+          role="status"
+          aria-live="polite"
+        >
+          <span aria-hidden="true">{toast.kind === 'ok' ? '✓' : '✕'}</span>
+          <span>{toast.text}</span>
+        </div>
+      ) : null}
     </div>
   );
 }

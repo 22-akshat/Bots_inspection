@@ -10,3 +10,5 @@ export const GET = handle((req) => {
 });
 
 export const PUT = handle(async (req) => saveSettings(prisma, await req.json()));
+
+export const POST = PUT;

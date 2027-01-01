@@ -975,6 +975,9 @@ input[type="password"],input[type="number"]{font:inherit;font-size:12.5px;paddin
 
 .bs-savebar{position:sticky;bottom:10px;z-index:25;padding:10px 16px;border-radius:10px;border:1px solid var(--border-strong);background:var(--panel);box-shadow:0 -4px 20px rgba(15,23,42,.12);display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px}
 .bs-savebar.is-dirty{border-color:var(--accent)}
+.bs-extra-savebar{z-index:35;box-shadow:0 -6px 24px rgba(15,23,42,.18)}
+.bs-toast{position:fixed;right:20px;bottom:20px;z-index:60;display:inline-flex;align-items:center;gap:8px;padding:10px 16px;border-radius:10px;font-size:13px;font-weight:700;box-shadow:0 8px 24px rgba(15,23,42,.2);border:1px solid var(--ok-bd);background:var(--ok-bg);color:var(--ok)}
+.bs-toast.is-err{border-color:var(--crit-bd);background:var(--crit-bg);color:var(--crit)}
 .bs-savebar-status{display:flex;align-items:center;gap:8px;font-size:13px}
 .bs-savebar-actions{display:flex;flex-wrap:wrap;align-items:center;gap:8px;flex:1;justify-content:flex-end}
 .bs-note-input{min-width:180px;max-width:260px;flex:1;padding:7px 10px}
